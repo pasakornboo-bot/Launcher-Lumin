@@ -26,4 +26,6 @@ polyhaven.com
 
 Skies, clouds, trees and other backgrounds: made for CarOps, most of them with Z-Image Turbo.
 
+Questions for reading values over OBD2, obd-cars.txt: OBDb project, github.com/OBDb, CC BY-SA 4.0. Shortened for CarOps, under the same licence.
+
 CarOps is not connected with the makers of any car shown.

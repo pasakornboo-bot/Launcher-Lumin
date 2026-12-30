@@ -69,6 +69,11 @@ final class Update {
         } finally { h.disconnect(); }
     }
 
+    /** Blocking. Asks the same address as the search for updates, so nothing new is told to anyone. */
+    static boolean online() {
+        try { return latest("https://github.com/" + REPO + "/releases/") != null; } catch (IOException | RuntimeException e) { return false; }
+    }
+
     /** Releases hold a "## ไทย" and a "## English" part. Takes the one in the system language, or everything if there is none. */
     static String notes(String body) {
         String text = body.replace("\r", "");

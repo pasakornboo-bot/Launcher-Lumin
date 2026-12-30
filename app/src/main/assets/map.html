@@ -4,37 +4,163 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <style>
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
-  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #181c22; font-family: sans-serif; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #181c22; font-family: sans-serif; user-select: none; }
   #c { display: block; width: 100%; height: 100%; touch-action: none; }
-  .ctrl { position: fixed; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 8px; z-index: 10; }
-  .ctrl-l { position: fixed; left: 10px; bottom: 10px; display: flex; gap: 8px; z-index: 10; }
+
+  /* Top search bar */
+  .top {
+    position: fixed; top: 8px; left: 8px; right: 8px; z-index: 20;
+    display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+  }
+  .search-row {
+    display: flex; align-items: center; gap: 6px; pointer-events: auto;
+  }
+  .search-box {
+    flex: 1; min-width: 0; height: 38px; border-radius: 19px;
+    background: rgba(20, 24, 30, 0.84); border: 1px solid rgba(255,255,255,0.2);
+    display: flex; align-items: center; padding: 0 8px 0 12px; gap: 6px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.35);
+  }
+  .light .search-box {
+    background: rgba(255,255,255,0.93); border-color: rgba(0,0,0,0.12);
+    box-shadow: 0 2px 10px rgba(0,0,0,0.14);
+  }
+  .search-box input {
+    flex: 1; min-width: 0; border: none; outline: none; background: transparent;
+    color: #fff; font-size: 14px; font-weight: 500; user-select: text;
+  }
+  .light .search-box input { color: #111827; }
+  .search-box input::placeholder { color: rgba(255,255,255,0.62); }
+  .light .search-box input::placeholder { color: rgba(17,24,39,0.5); }
+  .ico-btn {
+    border: none; background: transparent; color: #fff; font-size: 15px;
+    width: 28px; height: 28px; border-radius: 14px; cursor: pointer; padding: 0;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .light .ico-btn { color: #111827; }
+  .open-btn {
+    height: 38px; padding: 0 11px; border-radius: 19px;
+    border: 1px solid rgba(255,255,255,0.22); background: rgba(20, 24, 30, 0.84);
+    color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.35); display: flex; align-items: center; gap: 3px;
+  }
+  .light .open-btn { background: rgba(255,255,255,0.93); color: #111827; border-color: rgba(0,0,0,0.12); }
+  .open-btn:active, .btn:active, .chip:active, .nav-go:active { transform: scale(0.94); }
+
+  /* Quick chips & search results panel */
+  .panel {
+    display: none; pointer-events: auto;
+    background: rgba(18, 22, 28, 0.94); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 16px; padding: 8px; max-height: 62vh; overflow-y: auto;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.45); color: #fff;
+  }
+  .light .panel {
+    background: rgba(255,255,255,0.96); border-color: rgba(0,0,0,0.12); color: #111827;
+  }
+  .panel.show { display: block; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  .chip {
+    border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.1);
+    color: #fff; border-radius: 14px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .light .chip { background: rgba(0,0,0,0.06); color: #111827; border-color: rgba(0,0,0,0.1); }
+  .res-item {
+    padding: 8px 10px; border-radius: 10px; cursor: pointer;
+    border-top: 1px solid rgba(255,255,255,0.08);
+  }
+  .light .res-item { border-top-color: rgba(0,0,0,0.07); }
+  .res-item:first-child { border-top: none; }
+  .res-item:active { background: rgba(29,140,248,0.22); }
+  .res-name { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .res-sub { font-size: 11px; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .res-msg { font-size: 12px; opacity: 0.75; padding: 8px; text-align: center; }
+
+  /* Route / destination card at bottom */
+  .route-card {
+    display: none; position: fixed; left: 8px; right: 56px; bottom: 56px; z-index: 18;
+    background: rgba(18, 22, 28, 0.92); border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 16px; padding: 10px 12px; color: #fff;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.45);
+  }
+  .light .route-card { background: rgba(255,255,255,0.95); color: #111827; border-color: rgba(0,0,0,0.12); }
+  .route-card.show { display: block; }
+  .route-head { display: flex; align-items: center; gap: 6px; }
+  .route-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .route-meta { font-size: 12px; opacity: 0.82; margin: 3px 0 8px 0; }
+  .route-actions { display: flex; gap: 6px; }
+  .nav-go {
+    flex: 1; height: 34px; border-radius: 17px; border: none;
+    background: #1d8cf8; color: #fff; font-size: 13px; font-weight: 700; cursor: pointer;
+  }
+
+  /* Map zoom & layer controls */
+  .ctrl { position: fixed; right: 8px; bottom: 8px; display: flex; flex-direction: column; gap: 7px; z-index: 10; }
+  .ctrl-l { position: fixed; left: 8px; bottom: 8px; display: flex; gap: 6px; z-index: 10; }
   .btn {
-    width: 40px; height: 40px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.22);
-    background: rgba(20, 24, 30, 0.78); color: #fff; font-size: 20px; font-weight: 600;
+    width: 38px; height: 38px; border-radius: 19px; border: 1px solid rgba(255,255,255,0.22);
+    background: rgba(20, 24, 30, 0.82); color: #fff; font-size: 19px; font-weight: 600;
     display: flex; align-items: center; justify-content: center;
     box-shadow: 0 2px 8px rgba(0,0,0,0.35); cursor: pointer; padding: 0; line-height: 1;
   }
-  .btn.light { background: rgba(255,255,255,0.9); color: #111827; border-color: rgba(0,0,0,0.12); }
-  .btn.active { background: #1d8cf8; color: #fff; border-color: #4db5ff; }
-  .btn:active { transform: scale(0.92); }
-  .pill { width: auto; padding: 0 12px; font-size: 13px; font-weight: 600; }
+  .light .btn { background: rgba(255,255,255,0.92); color: #111827; border-color: rgba(0,0,0,0.12); }
+  .btn.active { background: #1d8cf8 !important; color: #fff !important; border-color: #4db5ff !important; }
+  .pill { width: auto; padding: 0 11px; font-size: 12px; font-weight: 700; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
+
+<div class="top">
+  <div class="search-row">
+    <div class="search-box">
+      <span style="font-size:14px;opacity:.75">🔍</span>
+      <input id="q" type="search" autocomplete="off" placeholder="ค้นหาสถานที่ / นำทาง">
+      <button id="bClearQ" class="ico-btn" style="display:none" title="Clear">✕</button>
+    </div>
+    <button id="bOpenMaps" class="open-btn" title="Google Maps">Maps ↗</button>
+  </div>
+  <div id="panel" class="panel">
+    <div id="chips" class="chips"></div>
+    <div id="results"></div>
+  </div>
+</div>
+
+<div id="routeCard" class="route-card">
+  <div class="route-head">
+    <div id="rTitle" class="route-title"></div>
+    <button id="bCloseRoute" class="ico-btn" title="Close">✕</button>
+  </div>
+  <div id="rMeta" class="route-meta"></div>
+  <div class="route-actions">
+    <button id="bNavGo" class="nav-go">▶ นำทาง Google Maps</button>
+  </div>
+</div>
+
 <div class="ctrl-l">
-  <button id="bLayer" class="btn pill" title="Layer">Traffic</button>
+  <button id="bLayer" class="btn pill" title="Layer">จราจร</button>
 </div>
 <div class="ctrl">
   <button id="bFollow" class="btn active" title="Center">◎</button>
   <button id="bIn" class="btn" title="Zoom in">+</button>
   <button id="bOut" class="btn" title="Zoom out">−</button>
 </div>
+
 <script>
 (function() {
   const canvas = document.getElementById('c');
   const ctx = canvas.getContext('2d');
+  const qInput = document.getElementById('q');
+  const bClearQ = document.getElementById('bClearQ');
+  const bOpenMaps = document.getElementById('bOpenMaps');
+  const panel = document.getElementById('panel');
+  const chipsEl = document.getElementById('chips');
+  const resultsEl = document.getElementById('results');
+  const routeCard = document.getElementById('routeCard');
+  const rTitle = document.getElementById('rTitle');
+  const rMeta = document.getElementById('rMeta');
+  const bCloseRoute = document.getElementById('bCloseRoute');
+  const bNavGo = document.getElementById('bNavGo');
   const bLayer = document.getElementById('bLayer');
   const bFollow = document.getElementById('bFollow');
   const bIn = document.getElementById('bIn');
@@ -47,9 +173,11 @@
   let follow = true, dark = true, lang = 'th';
   // Layers: 0 = road+traffic, 1 = road, 2 = satellite hybrid
   let layer = 0;
+  let dest = null; // { lat, lon, name, distM, durS, coords: [[lon,lat],...] }
   const cache = new Map();
   const MAX_CACHE = 180;
   let dirty = true;
+  let searchTimer = null;
 
   function resize() {
     dpr = window.devicePixelRatio || 1;
@@ -62,20 +190,41 @@
   window.addEventListener('resize', resize);
   resize();
 
-  function updateButtons() {
-    const cls = dark ? '' : ' light';
-    bIn.className = 'btn' + cls;
-    bOut.className = 'btn' + cls;
-    bFollow.className = 'btn' + (follow ? ' active' : cls);
-    bLayer.className = 'btn pill' + (layer === 2 ? ' active' : cls);
+  function renderChips() {
+    const items = lang === 'th'
+      ? [['⚡ ชาร์จ EV', 'EV charging station'], ['⛽ ปั๊มน้ำมัน', 'gas station'], ['☕ คาเฟ่', 'cafe'], ['🅿️ ที่จอดรถ', 'parking']]
+      : [['⚡ EV Charge', 'EV charging station'], ['⛽ Fuel', 'gas station'], ['☕ Cafe', 'cafe'], ['🅿️ Parking', 'parking']];
+    chipsEl.innerHTML = '';
+    items.forEach(function(it) {
+      const b = document.createElement('button');
+      b.className = 'chip';
+      b.textContent = it[0];
+      b.addEventListener('click', function() {
+        qInput.value = it[0].replace(/^[^\s]+\s/, '');
+        bClearQ.style.display = 'flex';
+        doSearch(it[1]);
+      });
+      chipsEl.appendChild(b);
+    });
+  }
+
+  function updateUI() {
+    document.body.className = dark ? '' : 'light';
+    bFollow.className = 'btn' + (follow ? ' active' : '');
+    bLayer.className = 'btn pill' + (layer === 2 ? ' active' : '');
     if (lang === 'th') {
       bLayer.textContent = layer === 0 ? 'จราจร' : layer === 1 ? 'แผนที่' : 'ดาวเทียม';
+      qInput.placeholder = 'ค้นหาสถานที่ / นำทาง';
+      bNavGo.textContent = '▶ นำทาง Google Maps';
     } else {
       bLayer.textContent = layer === 0 ? 'Traffic' : layer === 1 ? 'Map' : 'Satellite';
+      qInput.placeholder = 'Search place / Navigate';
+      bNavGo.textContent = '▶ Navigate in Maps';
     }
     document.body.style.background = dark ? '#181c22' : '#e8ecef';
+    renderChips();
   }
-  updateButtons();
+  updateUI();
 
   function lonToX(lo, z) { return ((lo + 180) / 360) * 256 * Math.pow(2, z); }
   function latToY(la, z) {
@@ -86,6 +235,13 @@
   function yToLat(y, z) {
     const n = Math.PI - 2 * Math.PI * y / (256 * Math.pow(2, z));
     return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  }
+
+  function haversineM(la1, lo1, la2, lo2) {
+    const R = 6371000, dLa = (la2 - la1) * Math.PI / 180, dLo = (lo2 - lo1) * Math.PI / 180;
+    const a = Math.sin(dLa / 2) * Math.sin(dLa / 2) +
+      Math.cos(la1 * Math.PI / 180) * Math.cos(la2 * Math.PI / 180) * Math.sin(dLo / 2) * Math.sin(dLo / 2);
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
   function tileUrl(l, z, tx, ty) {
@@ -115,8 +271,7 @@
     t.img.src = tileUrl(l, z, tx, ty);
     cache.set(key, t);
     if (cache.size > MAX_CACHE) {
-      const first = cache.keys().next().value;
-      cache.delete(first);
+      cache.delete(cache.keys().next().value);
     }
     return t;
   }
@@ -165,7 +320,6 @@
         if (t.ok) {
           ctx.drawImage(t.img, dx, dy, dw, dw);
         } else if (tz > 3) {
-          // Draw parent tile scaled while loading to avoid blank flash
           const pKey = layer + '/' + (tz - 1) + '/' + (wx >> 1) + '/' + (ty >> 1) + '/' + lang;
           const pt = cache.get(pKey);
           if (pt && pt.ok) {
@@ -178,6 +332,53 @@
     }
     ctx.restore();
 
+    // Draw driving route polyline if destination selected
+    if (dest && dest.coords && dest.coords.length > 1) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < dest.coords.length; i++) {
+        const px = ox + lonToX(dest.coords[i][0], tz) * scale;
+        const py = oy + latToY(dest.coords[i][1], tz) * scale;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = 'rgba(10, 58, 128, 0.85)';
+      ctx.lineWidth = 9;
+      ctx.stroke();
+      ctx.strokeStyle = '#3da5ff';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw destination pin
+    if (dest) {
+      const dx = ox + lonToX(dest.lon, tz) * scale;
+      const dy = oy + latToY(dest.lat, tz) * scale;
+      if (dx > -40 && dx < W + 40 && dy > -50 && dy < H + 40) {
+        ctx.save();
+        ctx.translate(dx, dy);
+        ctx.shadowColor = 'rgba(0,0,0,0.45)';
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = '#ea4335';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, -18, 10, Math.PI, 0);
+        ctx.lineTo(0, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, -18, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
     // Draw GPS car marker
     if (gpsLat !== null && gpsLon !== null) {
       const gx = ox + lonToX(gpsLon, tz) * scale;
@@ -188,7 +389,6 @@
         if (hasHeading) {
           ctx.save();
           ctx.rotate(heading * Math.PI / 180);
-          // Heading cone
           const grad = ctx.createRadialGradient(0, 0, 6, 0, 0, 44);
           grad.addColorStop(0, 'rgba(29, 140, 248, 0.45)');
           grad.addColorStop(1, 'rgba(29, 140, 248, 0)');
@@ -199,7 +399,6 @@
           ctx.closePath();
           ctx.fill();
 
-          // Navigation chevron
           ctx.shadowColor = 'rgba(0,0,0,0.45)';
           ctx.shadowBlur = 8;
           ctx.fillStyle = '#1d8cf8';
@@ -215,7 +414,6 @@
           ctx.stroke();
           ctx.restore();
         } else {
-          // Stationary glowing blue dot
           ctx.fillStyle = 'rgba(29, 140, 248, 0.25)';
           ctx.beginPath();
           ctx.arc(0, 0, 20, 0, Math.PI * 2);
@@ -242,11 +440,204 @@
   }
   requestAnimationFrame(loop);
 
-  // Touch & mouse panning / pinch-zooming
+  // ---- Search & Route Preview ----
+
+  function closePanel() {
+    panel.classList.remove('show');
+    qInput.blur();
+  }
+
+  function formatDist(m) {
+    if (m < 1000) return Math.round(m) + (lang === 'th' ? ' ม.' : ' m');
+    return (m / 1000).toFixed(m < 10000 ? 1 : 0) + (lang === 'th' ? ' กม.' : ' km');
+  }
+
+  function formatTime(sec) {
+    const mins = Math.max(1, Math.round(sec / 60));
+    if (mins < 60) return mins + (lang === 'th' ? ' นาที' : ' min');
+    const h = Math.floor(mins / 60), r = mins % 60;
+    return h + (lang === 'th' ? ' ชม. ' : ' h ') + (r > 0 ? r + (lang === 'th' ? ' นาที' : ' m') : '');
+  }
+
+  function showRouteCard() {
+    if (!dest) { routeCard.classList.remove('show'); return; }
+    rTitle.textContent = dest.name;
+    let meta = '';
+    if (dest.distM != null && dest.durS != null) {
+      meta = formatDist(dest.distM) + '  •  ' + formatTime(dest.durS);
+    } else if (dest.distM != null) {
+      meta = (lang === 'th' ? 'ระยะห่างประมาณ ' : 'About ') + formatDist(dest.distM);
+    } else {
+      meta = lang === 'th' ? 'กำลังคำนวณเส้นทาง...' : 'Calculating route...';
+    }
+    rMeta.textContent = meta;
+    routeCard.classList.add('show');
+  }
+
+  function fitBounds(la1, lo1, la2, lo2) {
+    targetLat = (la1 + la2) / 2;
+    targetLon = (lo1 + lo2) / 2;
+    const dx = Math.abs(lonToX(lo2, 0) - lonToX(lo1, 0));
+    const dy = Math.abs(latToY(la2, 0) - latToY(la1, 0));
+    const zX = dx > 1e-9 ? Math.log2((W * 0.62) / dx) : 16;
+    const zY = dy > 1e-9 ? Math.log2((H * 0.45) / dy) : 16;
+    targetZoom = Math.max(5, Math.min(16.5, Math.min(zX, zY)));
+    dirty = true;
+  }
+
+  function selectDestination(place) {
+    closePanel();
+    follow = false;
+    updateUI();
+    const sLat = gpsLat !== null ? gpsLat : lat;
+    const sLon = gpsLon !== null ? gpsLon : lon;
+    const directM = haversineM(sLat, sLon, place.lat, place.lon);
+    dest = { lat: place.lat, lon: place.lon, name: place.name, distM: directM, durS: null, coords: null };
+    showRouteCard();
+    fitBounds(sLat, sLon, place.lat, place.lon);
+
+    // Save recent
+    try {
+      const rec = JSON.parse(localStorage.getItem('recentPlaces') || '[]').filter(function(x) { return x.name !== place.name; });
+      rec.unshift({ name: place.name, sub: place.sub || '', lat: place.lat, lon: place.lon });
+      localStorage.setItem('recentPlaces', JSON.stringify(rec.slice(0, 5)));
+    } catch (e) {}
+
+    // Fetch live driving route via OSRM
+    const url = 'https://router.project-osrm.org/route/v1/driving/' + sLon + ',' + sLat + ';' + place.lon + ',' + place.lat + '?overview=full&geometries=geojson';
+    fetch(url).then(function(r) { return r.json(); }).then(function(data) {
+      if (!dest || dest.lat !== place.lat || dest.lon !== place.lon) return;
+      if (data && data.routes && data.routes[0]) {
+        const rt = data.routes[0];
+        dest.distM = rt.distance;
+        dest.durS = rt.duration;
+        if (rt.geometry && rt.geometry.coordinates) dest.coords = rt.geometry.coordinates;
+        showRouteCard();
+        dirty = true;
+      }
+    }).catch(function() {});
+  }
+
+  function renderResults(items, emptyMsg) {
+    resultsEl.innerHTML = '';
+    if (!items || !items.length) {
+      if (emptyMsg) {
+        const d = document.createElement('div');
+        d.className = 'res-msg';
+        d.textContent = emptyMsg;
+        resultsEl.appendChild(d);
+      }
+      return;
+    }
+    const refLat = gpsLat !== null ? gpsLat : lat;
+    const refLon = gpsLon !== null ? gpsLon : lon;
+    items.forEach(function(it) {
+      const row = document.createElement('div');
+      row.className = 'res-item';
+      const dist = formatDist(haversineM(refLat, refLon, it.lat, it.lon));
+      row.innerHTML = '<div class="res-name"></div><div class="res-sub"></div>';
+      row.querySelector('.res-name').textContent = it.name;
+      row.querySelector('.res-sub').textContent = dist + (it.sub ? '  •  ' + it.sub : '');
+      row.addEventListener('click', function() { selectDestination(it); });
+      resultsEl.appendChild(row);
+    });
+  }
+
+  function showRecent() {
+    try {
+      const rec = JSON.parse(localStorage.getItem('recentPlaces') || '[]');
+      renderResults(rec, rec.length ? '' : (lang === 'th' ? 'พิมพ์ชื่อสถานที่ หรือแตะหมวดหมู่ด้านบน' : 'Type a place or tap a category above'));
+    } catch (e) {
+      renderResults([], '');
+    }
+  }
+
+  function doSearch(query) {
+    const q = (query || '').trim();
+    if (!q) { showRecent(); return; }
+    panel.classList.add('show');
+    renderResults([], lang === 'th' ? 'กำลังค้นหา...' : 'Searching...');
+    const refLat = gpsLat !== null ? gpsLat : lat;
+    const refLon = gpsLon !== null ? gpsLon : lon;
+
+    const pUrl = 'https://photon.komoot.io/api/?q=' + encodeURIComponent(q) + '&lat=' + refLat.toFixed(4) + '&lon=' + refLon.toFixed(4) + '&limit=6';
+    fetch(pUrl).then(function(r) { return r.json(); }).then(function(data) {
+      const list = (data && data.features ? data.features : []).map(function(f) {
+        const p = f.properties || {};
+        const c = f.geometry && f.geometry.coordinates ? f.geometry.coordinates : [0, 0];
+        const parts = [p.street, p.district, p.city, p.state].filter(Boolean);
+        return { name: p.name || parts[0] || q, sub: parts.join(', '), lat: c[1], lon: c[0] };
+      });
+      if (list.length) {
+        renderResults(list);
+      } else {
+        fallbackNominatim(q);
+      }
+    }).catch(function() { fallbackNominatim(q); });
+  }
+
+  function fallbackNominatim(q) {
+    const nUrl = 'https://nominatim.openstreetmap.org/search?format=json&limit=6&accept-language=' + lang + '&q=' + encodeURIComponent(q);
+    fetch(nUrl).then(function(r) { return r.json(); }).then(function(arr) {
+      const list = (Array.isArray(arr) ? arr : []).map(function(x) {
+        const parts = (x.display_name || '').split(',').map(function(s) { return s.trim(); });
+        return { name: parts[0] || q, sub: parts.slice(1, 3).join(', '), lat: parseFloat(x.lat), lon: parseFloat(x.lon) };
+      });
+      renderResults(list, lang === 'th' ? 'ไม่พบสถานที่ ลองพิมพ์ใหม่หรือกด Maps ↗' : 'No results. Try again or tap Maps ↗');
+    }).catch(function() {
+      renderResults([], lang === 'th' ? 'ค้นหาไม่ได้ เช็กอินเทอร์เน็ต' : 'Search failed. Check internet');
+    });
+  }
+
+  qInput.addEventListener('focus', function() {
+    panel.classList.add('show');
+    if (!qInput.value.trim()) showRecent();
+  });
+  qInput.addEventListener('input', function() {
+    const val = qInput.value;
+    bClearQ.style.display = val ? 'flex' : 'none';
+    clearTimeout(searchTimer);
+    if (!val.trim()) { showRecent(); return; }
+    searchTimer = setTimeout(function() { doSearch(val); }, 450);
+  });
+  qInput.addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      clearTimeout(searchTimer);
+      doSearch(qInput.value);
+    }
+  });
+  bClearQ.addEventListener('click', function() {
+    qInput.value = '';
+    bClearQ.style.display = 'none';
+    showRecent();
+    qInput.focus();
+  });
+  bOpenMaps.addEventListener('click', function() {
+    if (window.CarOpsMap && window.CarOpsMap.openMaps) window.CarOpsMap.openMaps();
+  });
+  bCloseRoute.addEventListener('click', function() {
+    dest = null;
+    showRouteCard();
+    follow = true;
+    if (gpsLat !== null && gpsLon !== null) {
+      targetLat = gpsLat; targetLon = gpsLon; targetZoom = 15.5;
+    }
+    updateUI();
+    dirty = true;
+  });
+  bNavGo.addEventListener('click', function() {
+    if (dest && window.CarOpsMap && window.CarOpsMap.navigate) {
+      window.CarOpsMap.navigate(dest.lat, dest.lon, dest.name);
+    }
+  });
+
+  // ---- Touch & mouse panning / pinch-zooming ----
   let pointers = new Map();
   let lastDist = 0, lastTap = 0;
 
   canvas.addEventListener('pointerdown', function(e) {
+    if (panel.classList.contains('show')) closePanel();
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 1) {
@@ -272,7 +663,7 @@
     if (pointers.size === 1 && (Math.abs(dx) > 0 || Math.abs(dy) > 0)) {
       if (follow && Math.hypot(dx, dy) > 2) {
         follow = false;
-        updateButtons();
+        updateUI();
       }
       const x = lonToX(lon, zoom) - dx;
       const y = latToY(lat, zoom) - dy;
@@ -305,14 +696,14 @@
     if (gpsLat !== null && gpsLon !== null) {
       targetLat = gpsLat;
       targetLon = gpsLon;
-      if (targetZoom < 14) targetZoom = 16;
+      if (targetZoom < 14) targetZoom = 15.5;
     }
-    updateButtons();
+    updateUI();
     dirty = true;
   });
   bLayer.addEventListener('click', function() {
     layer = (layer + 1) % 3;
-    updateButtons();
+    updateUI();
     dirty = true;
   });
 
@@ -324,13 +715,13 @@
     }
     if (l) lang = l;
     dark = !!isDark;
-    updateButtons();
+    updateUI();
     dirty = true;
   };
 
   window.setDark = function(isDark) {
     dark = !!isDark;
-    updateButtons();
+    updateUI();
     dirty = true;
   };
 

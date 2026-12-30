@@ -29,6 +29,12 @@ adb shell appops get io.github.homelouis.carops REQUEST_INSTALL_PACKAGES
 adb logcat -d -b crash
 ```
 
+## First start
+
+### Open the setup guide again (ตัวช่วยตั้งค่า)
+
+Settings > System > Setup guide (ตั้งค่า > ระบบ > ตัวช่วยตั้งค่า). It lists the home screen, location, map app, window mode, music app and permissions, with a button for whatever is still off. On a first install it opens by itself, one question at a time, and can be skipped.
+
 ## Connecting the computer
 
 ### The computer cannot find the car screen
@@ -60,6 +66,12 @@ Press Home once. If the factory screen stays, set CarOps as Home again with the 
 ### I want the factory home screen back
 
 On the unit: Settings > System > Original home screen (ตั้งค่า > ระบบ > หน้าหลักเดิม) and choose the factory one. Or follow "Go back to the factory home screen" in AI-INSTALL.md.
+
+### On the factory home screen, Google Maps still opens in a small window (กลับไปใช้หน้าหลักเดิมแล้วแผนที่ยังเป็นจอเล็ก)
+
+Android remembers the size of the map window by itself, outside CarOps. Clearing or removing CarOps does not change that. First turn off "Enable freeform windows" (เปิดใช้หน้าต่างรูปแบบอิสระ) in Developer options and really restart the unit: on many units turning the engine off only puts it to sleep.
+
+If the map is still small, the unit has window mode built in. Versions after v2026.12.30.0921 can put it right: open CarOps and tap Settings > System > Original home screen > Change (ตั้งค่า > ระบบ > หน้าหลักเดิม > เปลี่ยน). The map, and other apps, may show for a few seconds. Then choose the factory home screen. Do this before removing CarOps. If CarOps is already gone, install it again and do the same.
 
 ### The app closes or the screen stays black
 
@@ -145,7 +157,15 @@ Split screen pauses video apps above 5 km/h.
 
 ## Speed and weather
 
-### The speed stays at 0 or is missing
+### The speed stays at 0 or is missing (GPS ไม่ขึ้น)
+
+Open Settings > System > System check (ตั้งค่า > ระบบ > ตรวจเครื่อง) in the open air. It shows the satellites the unit hears, says what is wrong with the GPS, and has a button for what can be fixed:
+
+- **No satellites at all:** the GPS aerial behind the unit is often loose or not plugged in. Maps may still find the car by Wi-Fi, but that gives no speed.
+- **Hears satellites, but too weakly:** move the aerial near the windscreen, or tap Reset GPS and wait 3 to 5 minutes in the open.
+- **Only the approximate location is allowed:** allow the precise one.
+
+Without that page:
 
 1. Speed comes from GPS. Under a roof or in a car park it does not work, and after starting it can take a few minutes with open sky.
 2. Check Settings > System > Location (ตั้งค่า > ระบบ > ตำแหน่ง) says Allowed, and that location is on in the unit's own settings.
@@ -158,6 +178,40 @@ Split screen pauses video apps above 5 km/h.
 - If you drove while another app filled the screen and come back while stopped, it waits until the car moves again.
 - It can point the opposite way for a moment while you reverse.
 - To turn it on or off: Settings > Look > Compass (ตั้งค่า > หน้าตา > เข็มทิศ).
+
+### How do I use an OBD2 adapter? (กล่อง OBD2)
+
+This is a trial. Coolant, engine speed and battery voltage have been read in one real car, a 2016 Honda Civic, with a cheap ELM327 v1.5. Gearbox temperature and odometer have only been tested with a simulated adapter.
+
+1. Plug a Bluetooth ELM327 adapter into the car's OBD2 socket and start the engine.
+2. In Settings > Driving and care > OBD2 adapter (ตั้งค่า > ขับขี่และดูแลรถ > กล่อง OBD2), choose the adapter.
+3. CarOps looks for the car by itself. If it does not find it, choose the make, model and year on the same page.
+
+What shows depends on the car. Coolant, engine speed and battery voltage work on most; gearbox temperature and odometer on a few. CarOps only reads, and never clears fault codes.
+
+### Does CarOps read my car's CAN bus? (CAN bus ของรถ)
+
+In versions after v2026.12.30.0651, open Settings > Driving and care > The car's CAN bus (ตั้งค่า > ขับขี่และดูแลรถ > CAN bus ของรถ). It finds the make by itself, from the CAN box and car that are already set on the unit. This page has been tested with a simulated car only.
+
+- **Connected (ต่อแล้ว):** the car sends data. Turn the steering wheel: the picture should turn with it. If it turns the other way, tap Swap (สลับ).
+- **Waiting for the car (รอรถส่งข้อมูล):** start the engine. If it stays like this, the car does not send its steering angle through this box.
+- **No CAN box is set on this unit (จอยังไม่ได้ตั้งกล่อง CAN):** the shop that fitted the unit has to set it. CarOps never changes it, because a wrong choice can stop the wheel buttons or the reversing camera.
+- **No CAN service that CarOps knows, or an FYT, MTCD or Topway unit:** CarOps cannot read the CAN data there yet. The road bends with GPS instead. Nothing is broken.
+
+On a car that has not been checked before, the road follows the wheel only after the angle agreed with GPS in a few corners both ways. To decide yourself, use Road follows the wheel (ถนนโค้งตามพวงมาลัย) on the same page.
+
+### The OBD2 adapter is not in the list (หากล่อง OBD2 ไม่เจอ)
+
+Some units, such as the Alpha Coustic Q11, hide cheap adapters from every app and from their own Bluetooth page. In versions after v2026.12.30.0845:
+
+1. Plug in the adapter and turn the car on. Disconnect it from any phone or other app.
+2. On the OBD2 adapter page tap Search (ค้นหา) and wait until it ends.
+3. Next to The adapter is not in the list (ไม่เห็นกล่องในรายการ), tap Try (ลองต่อ). CarOps calls the addresses that cheap adapters usually have and pairs by itself. It can take a minute.
+4. If that fails, find the adapter's address with a Bluetooth scanner app on a phone, and enter it with Type (ใส่).
+
+### Gearbox temperature says the adapter cannot read it (กล่อง OBD2 ตัวนี้อ่านค่านี้ไม่ได้)
+
+Many cheap ELM327 copies answer OK when told which part of the car to ask, and then ignore it. They can read coolant, engine speed and voltage, but not gearbox temperature or the odometer, and changing the app does not help. It takes an adapter that supports the full ELM327 commands with 29-bit addresses and classic Bluetooth.
 
 ### The speed differs from the dashboard
 
@@ -274,7 +328,7 @@ Settings > Theme > Moving background (ตั้งค่า > ธีม > พื
 
 In version 2026.12.28.0925 and older, the road stayed straight on Hondas that share the steering angle. Update CarOps.
 
-Only some cars share the steering angle, and which way counts up differs. CarOps compares it with GPS in real corners and corrects itself after a few turns. Without the angle, the road bends from GPS, so only while driving.
+Only some cars share the steering angle, and which way counts up differs. CarOps compares it with GPS in real corners and corrects itself after a few turns. Newer versions also have a page to check and swap it: see "Does CarOps read my car's CAN bus?". Without the angle, the road bends from GPS, so only while driving.
 
 ## Other questions
 

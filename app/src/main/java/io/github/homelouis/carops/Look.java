@@ -13,7 +13,7 @@ final class Look {
     private static Typeface medium, bold;
 
     final float u;
-    final boolean dark;
+    final boolean dark, home;
     final int ink, dim, accent, onAccent, soft, warn, sheet, line, edge, edge2, ring, glow, shade, veil;
     private final int glassRgb;
     int glassLevel;
@@ -24,9 +24,10 @@ final class Look {
     /** Pixels in one design unit on the home screen. */
     static float unit(int w, int h) { return tall(w, h) ? w / 800f : Math.min(w / 1250f, h / 696f); }
 
-    Look(float u, boolean dark, int glassLevel) {
+    Look(float u, boolean dark, boolean home, int glassLevel) {
         this.u = u;
         this.dark = dark;
+        this.home = home;
         this.glassLevel = glassLevel;
         ink = dark ? 0xFFF4F7F9 : 0xFF0E1317;
         dim = dark ? 0xFFB3BEC7 : 0xFF46525C;
@@ -47,8 +48,8 @@ final class Look {
 
     int px(float units) { return Math.round(units * u); }
 
-    /** Glass tint: level 0 is clear, 10 is nearly solid. */
-    int glass() { return (Math.round((.10f + glassLevel * .083f) * 255) << 24) | glassRgb; }
+    /** Glass tint: level 0 is clear, 10 is nearly solid. Pages full of text stay readable at every level: their colours do not follow the picture behind. */
+    int glass() { return (Math.round((home ? .10f + glassLevel * .083f : .84f + glassLevel * .009f) * 255) << 24) | glassRgb; }
 
     float blur() { return 3 + glassLevel * 3.7f; }
 

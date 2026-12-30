@@ -27,6 +27,8 @@ final class Drive implements LocationListener {
     /** The last known heading. It stays when the car stops, for a car that stands still cannot turn. */
     float facing = Float.NaN;
     private Location faced;
+    private Location mark; // See speedFrom().
+    private float worked;
     private boolean resumed;
     /** How sharply the road turns, in 1/m, right above zero. */
     float bend;
@@ -63,8 +65,9 @@ final class Drive implements LocationListener {
     Location where() { return last; }
 
     @Override public void onLocationChanged(Location now) {
-        float ms = now.hasSpeed() ? now.getSpeed() : 0;
-        speed = Math.round(ms * 3.6f);
+        float ms = now.hasSpeed() ? now.getSpeed() : speedFrom(now);
+        int kmh = Math.round(ms * 3.6f);
+        speed = kmh < 3 ? 0 : kmh;
         bearing = now.hasBearing() && ms > 1.5f ? now.getBearing() : Float.NaN;
         if (!Float.isNaN(bearing)) {
             facing = bearing;
@@ -87,6 +90,16 @@ final class Drive implements LocationListener {
         handler.removeCallbacks(expire);
         handler.postDelayed(expire, STALE_MS);
         changed.run();
+    }
+
+    /** For units whose GPS gives places but no speed. Measured over about two seconds, or a place that jumps a little would look like driving. */
+    private float speedFrom(Location now) {
+        float sec = mark == null ? 99 : (now.getElapsedRealtimeNanos() - mark.getElapsedRealtimeNanos()) / 1e9f;
+        if (sec < 1.8f) return worked;
+        float metres = mark == null ? 0 : mark.distanceTo(now);
+        worked = sec > 8 || now.getAccuracy() > 30 || metres < Math.max(4, now.getAccuracy() / 2) || metres / sec > 70 ? 0 : metres / sec;
+        mark = now;
+        return worked;
     }
 
     /** Whole kilometres go to the odometer once the owner has set it; metres carry over. */

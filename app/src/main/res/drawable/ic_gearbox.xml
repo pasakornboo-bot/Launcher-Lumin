@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="1.7" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12 5.500a6.500 6.500 0 1 1 0 13a6.500 6.500 0 1 1 0 -13zM12 9.300a2.700 2.700 0 1 1 0 5.400a2.700 2.700 0 1 1 0 -5.400zM12 5.500V2.800M12 21.200v-2.700M5.500 12H2.800M21.200 12h-2.700M7.400 7.400L5.500 5.500M18.500 18.500l-1.900 -1.900M7.400 16.600l-1.900 1.900M18.500 5.500l-1.900 1.900" />
+</vector>

@@ -135,6 +135,7 @@ final class Gl {
     private Bitmap decode(String file, boolean mutable) throws IOException {
         try (InputStream in = assets.open("scene/" + file)) {
             BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
             o.inPremultiplied = false; // The shaders multiply by alpha themselves.
             o.inMutable = mutable;
             if (small && LiveView.CARS.contains(file.substring(0, Math.max(0, file.indexOf('-'))))) o.inSampleSize = 2;

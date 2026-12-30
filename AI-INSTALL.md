@@ -128,7 +128,7 @@ On Android 9 and 10 (SDK 28 and 29) windows only work after a restart, so Maps o
 
 ## 5. Check
 
-On a first install, CarOps asks which side the steering wheel is on. Ask the person to touch their side on the car screen, and Android may then ask about location. Maps appears only after that. Do not choose for them. Updates do not ask.
+On a first install, CarOps opens its setup guide. Ask the person to go through it on the car screen: the side of the steering wheel, the map app and the music app. What you allowed in step 4 is not asked again. "Skip" (ข้าม) leaves everything as it is. Maps appears only after the guide is finished or skipped. Do not choose for them. Updates do not ask.
 
 Wait about 8 seconds, then:
 

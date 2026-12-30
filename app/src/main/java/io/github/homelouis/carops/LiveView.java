@@ -98,7 +98,7 @@ final class LiveView extends GLSurfaceView implements GLSurfaceView.Renderer, Ch
         this.onFail = onFail;
         setEGLContextClientVersion(3);
         setEGLConfigChooser(8, 8, 8, 0, 0, 0);
-        setPreserveEGLContextOnPause(true);
+        setPreserveEGLContextOnPause(false);
         setRenderer(this);
         setRenderMode(RENDERMODE_WHEN_DIRTY);
     }

@@ -17,6 +17,7 @@ public class Updated extends BroadcastReceiver {
         Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
         ResolveInfo now = c.getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
         if (now == null || !c.getPackageName().equals(now.activityInfo.packageName)) return; // The owner chose another home.
-        try { c.startActivity(home.setClass(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (RuntimeException e) { Log.w("CarOps", "home", e); }
+        // Without naming our class: Android takes an activity that is named for an ordinary app, and puts the map window behind those at every touch.
+        try { c.startActivity(home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (RuntimeException e) { Log.w("CarOps", "home", e); }
     }
 }

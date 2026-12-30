@@ -103,7 +103,7 @@ final class Road {
     /** True while something is still changing, so that a parked car on a dry road costs almost nothing to show. */
     boolean moving() {
         float[] goal = airs(air);
-        return v > 0 || speed >= 3 || now[1] > .02f || goal[1] > 0 || brake > .02f || Math.abs(now[0] - goal[0]) > .02f || Math.abs(now[2] - goal[2]) > 2
+        return v > 0 || speed >= 3 || now[1] > .02f || goal[1] > 0 || Math.abs(brake - (speed < 3 ? 1 : 0)) > .02f || Math.abs(now[0] - goal[0]) > .02f || Math.abs(now[2] - goal[2]) > 2
                 || Math.abs(steer - turn) > 1 || !gl.idle();
     }
 
@@ -111,8 +111,8 @@ final class Road {
         t += dt;
         // GPS gives a speed about twice a second and wavers when parked, so ease towards it and come to a full stop below 3 km/h.
         float goal = speed < 3 ? 0 : speed;
-        boolean slowing = goal < v - 3;
-        brake = ease(brake, slowing ? 1 : 0, dt, slowing ? 14 : 3);
+        boolean braking = goal == 0 || goal < v - 3;
+        brake = fresh ? (braking ? 1 : 0) : ease(brake, braking ? 1 : 0, dt, braking ? 14 : 3);
         v = ease(v, goal, dt, 2.6f);
         if (Math.abs(goal - v) < .4f) v = goal;
         turn = ease(turn, steer, dt, 3.2f);
@@ -216,7 +216,7 @@ final class Road {
         GLES30.glUniform1i(quad.at("a"), 0);
         GLES30.glUniform1i(quad.at("b"), 1);
         for (Thing o : things()) drawThing(o);
-        put(6, view[0], view[1], view[2], view[3], 0, 0, 0, 1);
+        put(8, view[0], view[1], view[2], view[3], 0, 0, 0, 1);
         return true;
     }
 
@@ -224,6 +224,7 @@ final class Road {
     void drawCar() {
         Gl.Picture body = gl.picture(car + "-" + colour + ".webp", Gl.CLAMP, Gl.CLAMP), lights = gl.picture(car + "-lights.webp", Gl.CLAMP, Gl.CLAMP);
         GLES30.glEnable(GLES30.GL_BLEND);
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA);
         GLES30.glUseProgram(quad.id);
         if (body != null) drawCar(body, lights);
         if (sunUp * sunLow > .05f && sunY < 330) {
@@ -254,7 +255,6 @@ final class Road {
             float f = (float) (r - Math.floor(r));
             if (z > 6 && f < .8f) list.add(new Thing(z + f * 6, (int) (f * 97) % PLANTS.length, d * (10.8f + f * 9), f));
         }
-        for (int i = 0; i < 4; i++) list.add(new Thing(26 + i * 41 + (float) Math.sin(traffic * .11 + i * 2.1) * 11, TAIL, LANES[i], 0));
         for (int i = 0; i < 6; i++) {
             float z = 300 - (float) ((traffic * (16 + i * 2) + distance + i * 67) % 300);
             if (z > 12) list.add(new Thing(z, HEAD, 14 + i % 2 * 3.6f, 0));

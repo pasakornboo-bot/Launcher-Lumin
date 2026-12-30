@@ -16,6 +16,7 @@ import android.provider.Settings;
 
 /**
  * Trip, fuel and steering wheel figures from the unit's own CAN bus service. It only ever reads. On units without that service nothing happens.
+ * The shop that installed the unit has set the box and the make there, so nobody has to choose the car in CarOps.
  * The service has no public library, so its calls are written out by hand: the numbers are its transaction codes.
  */
 final class CarData implements ServiceConnection {
@@ -23,8 +24,9 @@ final class CarData implements ServiceConnection {
     private static final String[] GROUPS = {"Instruments", "ReverseAndAVM"};
     private static final int REGISTER = 1, UNREGISTER = 2, GET_BUNDLE = 12, ON_FLOAT = 2, ON_BUNDLE = 4;
     private static final int AVERAGE = 100003, TRIP_A = 100150, WHEEL = 140057;
-    /** Other CAN boxes number their units differently, so only the family checked on a real car is used. */
-    private static final int RAISE_HONDA = 0x0103;
+    /** The only family checked on a real car. The service brings the wheel of every make to one scale, but trip and fuel of the others may be in other units. */
+    private static final int RAISE_HONDA = 0x0103, HONDA = 3;
+    static final int NO_SERVICE = 0, NOT_SET = 1, WAITING = 2, ON = 3;
     private static final long FORGET_MS = 14 * 86_400_000L;
 
     private final Context context;
@@ -33,8 +35,13 @@ final class CarData implements ServiceConnection {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private IBinder service;
     private boolean bound;
+    /** Box, make and model as set on the unit. Zero when nobody has. */
+    int code;
+    private volatile long heard;
     /** Trip A in km and its average in km/l. Below zero means unknown. */
     float trip = -1, average = -1;
+    /** The same from a Honda with another box: shown on the car's own page to be compared, and used nowhere else. */
+    float trialTrip = -1, trialAverage = -1;
     /** The service sends the wheel as a share of this many degrees, from -1 to 1. */
     private static final float WHEEL_DEGREES = 540;
     /** Steering wheel angle in degrees, about twice a second while it turns. NaN until it has been turned. */
@@ -44,6 +51,7 @@ final class CarData implements ServiceConnection {
         @Override protected boolean onTransact(int code, Parcel in, Parcel out, int flags) throws RemoteException {
             if (code < 1 || code > ON_BUNDLE) return super.onTransact(code, in, out, flags);
             in.enforceInterface(CALLBACK);
+            heard = android.os.SystemClock.elapsedRealtime();
             int id = in.readInt();
             if (code == ON_BUNDLE && (id == AVERAGE || id == TRIP_A) && in.readInt() != 0) {
                 Bundle b = Bundle.CREATOR.createFromParcel(in);
@@ -69,18 +77,31 @@ final class CarData implements ServiceConnection {
     }
 
     void start() {
-        if (bound || Settings.System.getInt(context.getContentResolver(), "SETTING_FACTORY_CAR", 0) >>> 16 != RAISE_HONDA) return;
+        int now = Settings.System.getInt(context.getContentResolver(), "SETTING_FACTORY_CAR", 0);
+        if (bound && now != code) stop();
+        code = now;
+        if (bound || code >>> 16 == 0) return;
         try {
             bound = context.bindService(new Intent("com.spd.carinfo.service").setPackage("com.spd.carinfo"), this, Context.BIND_AUTO_CREATE);
             if (!bound) context.unbindService(this);
         } catch (RuntimeException e) { bound = false; }
     }
 
+    /** Checked on a real car, so its figures are used at once. */
+    boolean proven() { return code >>> 16 == RAISE_HONDA; }
+
+    int state() {
+        if (!CarBox.installed(context, "com.spd.carinfo")) return NO_SERVICE;
+        return code >>> 16 == 0 ? NOT_SET : service != null && heard > 0 ? ON : WAITING;
+    }
+
     void stop() {
         if (!bound) return;
         if (service != null) call(UNREGISTER, 0);
         service = null;
+        heard = 0;
         wheel = Float.NaN;
+        trialTrip = trialAverage = -1;
         bound = false;
         context.unbindService(this);
     }
@@ -100,7 +121,8 @@ final class CarData implements ServiceConnection {
 
     @Override public void onServiceDisconnected(ComponentName n) {
         service = null;
-        trip = average = -1;
+        heard = 0;
+        trip = average = trialTrip = trialAverage = -1;
         wheel = Float.NaN;
         changed.run();
     }
@@ -130,17 +152,19 @@ final class CarData implements ServiceConnection {
 
     /** Zero is what the service answers before the car has said anything, so it is never used. */
     private boolean take(int id, Bundle b) {
-        if (b == null) return false;
+        if (b == null || (code >>> 16 & 0xFF) != HONDA) return false;
         float v = b.getFloat("value");
         int unit = b.getInt("unit");
         if (!(v > 0) || v > 10_000) v = -1;
         if (id == AVERAGE) {
             v = v < 0 ? -1 : unit == 1 ? v : unit == 2 ? 100 / v : v * 0.42514f; // 0 is US mpg, 1 km/l, 2 l/100 km.
+            if (!proven()) { trialAverage = v; return false; }
             if (v == average) return false;
             average = v;
             return true;
         }
         if (v > 0 && unit == 1) v *= 1.609344f;
+        if (!proven()) { trialTrip = v; return false; }
         if (v == trip) return false;
         trip = v;
         if (v > 0) count(Math.round(v * 10));
