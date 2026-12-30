@@ -542,7 +542,6 @@ public class MainActivity extends Activity {
         learnWheel();
         if (drive.speed > 5) movedAt = SystemClock.elapsedRealtime();
         if (look != null && mustUpdate() != updateShown) build();
-        if (page == SPLIT && drive.speed > 5) stopVideo();
         showSpeed();
     }
 
@@ -1297,19 +1296,25 @@ public class MainActivity extends Activity {
         go(SPLIT);
     }
 
-    /** The map and a music player until the driver chooses. Null when there is none. */
+    /** The map and YouTube (or a music player) until the driver chooses. Null when there is none. */
     private App splitApp(int n) {
         App a = find(prefs.getString(n == 0 ? "splitA" : "splitB", ""));
         if (a != null) return a;
         if (n == 0) return mapApp();
-        App music = find(musicId()), main = splitApp(0);
+        App main = splitApp(0);
+        for (App x : apps) {
+            if (x == main) continue;
+            String id = (x.component.getPackageName() + " " + x.label).toLowerCase(Locale.ROOT);
+            if (x.line == R.drawable.ic_youtube || (id.contains("youtube") && !id.contains("music"))) return x;
+        }
+        App music = find(musicId());
         if (music != null && music != main) return music;
         for (App x : apps) if (x.line == R.drawable.ic_music && x != main) return x;
         return null;
     }
 
-    /** The main app lies where the map card is, away from the driver, unless swapped. */
-    private boolean mainLeft() { return !left() ^ prefs.getBoolean("splitSwap", false); }
+    /** The main app (map) starts on the right with YouTube on the left, unless swapped. */
+    private boolean mainLeft() { return prefs.getBoolean("splitSwap", false); }
 
     private String pair(App a, App b) { return a.component.flattenToString() + "|" + b.component.flattenToString() + "|" + prefs.getInt("splitShare", 60); }
 
