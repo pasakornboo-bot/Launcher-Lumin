@@ -75,12 +75,13 @@ final class Drive implements LocationListener {
         float turned = Float.isNaN(bearing) || Float.isNaN(before) || ms < 3 || metres <= 0 || metres > 100 ? 0 : ((bearing - before + 540) % 360 - 180) * (float) Math.PI / 180 / metres;
         bend += (turned - bend) * .5f;
         before = bearing;
-        if (last != null && ms > 1 && now.getAccuracy() < 30) {
+        if (last != null && (!now.hasAccuracy() || now.getAccuracy() < 60)) {
             double sec = (now.getElapsedRealtimeNanos() - last.getElapsedRealtimeNanos()) / 1e9;
             float d = last.distanceTo(now);
-            // Skip jumps: more than twice what this speed could cover.
-            if (sec > 0 && sec < 30 && d < ms * sec * 2 + 15) pending += d;
-            if (pending >= 1000) saveDistance();
+            float effMs = now.hasSpeed() ? ms : sec > 0 ? (float) (d / sec) : 0f;
+            // Count real driving movement (> ~4.3 km/h) and skip GPS jumps (> ~234 km/h or huge leaps).
+            if (sec > 0 && sec < 30 && effMs > 1.2f && d / sec < 65 && d < Math.max(effMs, 10f) * sec * 2 + 20) pending += d;
+            if (pending >= 100) saveDistance();
         }
         last = now;
         handler.removeCallbacks(expire);
@@ -103,6 +104,9 @@ final class Drive implements LocationListener {
         if (prefs.getInt("odo", 0) > 0) e.putInt("odo", prefs.getInt("odo", 0) + (int) (total / 1000));
         e.putFloat("metres", (float) (total % 1000));
         e.putFloat("tripB", (float) (prefs.getFloat("tripB", 0) + metres));
+        float full = Math.max(1f, prefs.getFloat("evFull", 301f));
+        float remain = Math.max(0f, prefs.getFloat("evRange", full) - (float) (metres / 1000.0));
+        e.putFloat("evRange", remain);
     }
 
     @Override public void onProviderDisabled(String p) { expire.run(); }

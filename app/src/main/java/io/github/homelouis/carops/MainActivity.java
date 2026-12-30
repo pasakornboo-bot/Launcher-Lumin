@@ -48,6 +48,14 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
@@ -158,6 +166,12 @@ public class MainActivity extends Activity {
     // The real maps app, shown as a window over the map card.
     private View mapWell;
     private final Rect mapAt = new Rect();
+    // Persistent embedded YouTube and Map WebViews so rebuilds do not reload video or map tiles.
+    private WebView ytWeb, mapWeb;
+    private boolean mapWebReady;
+    private View ytFullView;
+    private WebChromeClient.CustomViewCallback ytFullCallback;
+    private long lastSavedLocAt;
     private boolean started, mapShown, mapFails;
     private boolean mapOut; // A map window was opened and not covered since. mapShown can be false while it is still there.
     private boolean top; // Nothing is in front of us, not even the map.
@@ -272,6 +286,7 @@ public class MainActivity extends Activity {
             if (r - l != or - ol || b - t != ob - ot) { resizedAt = SystemClock.uptimeMillis(); handler.post(this::build); }
         });
         setContentView(stage);
+        applyFullscreen();
 
         IntentFilter f = new IntentFilter(Intent.ACTION_PACKAGE_ADDED);
         f.addAction(Intent.ACTION_PACKAGE_REMOVED);
@@ -299,7 +314,7 @@ public class MainActivity extends Activity {
         connectMedia();
         handler.post(progress);
         if (page == HELP) helpBack();
-        if (look != null && (isDark() != wasDark || mustUpdate() != updateShown || lowMemory() && live == null && moving(background()))) build();
+        if (look != null && (isDark() != wasDark || mustUpdate() != updateShown || live == null && moving(background()))) build();
         checkUpdate(false);
         showAll();
         refreshWeather();
@@ -320,8 +335,40 @@ public class MainActivity extends Activity {
     /** Android 9 has no onTopResumedActivityChanged(). There only one app is resumed, so this means the same. The touch that caused it comes a moment later. */
     @Override protected void onResume() {
         super.onResume();
+        applyFullscreen();
+        if (look != null && homeShown() && moving(background())) {
+            if (live == null) build();
+            else { live.show(true); live.requestRender(); }
+        }
         handler.postDelayed(() -> { if (started) helpAway = false; }, 600); // Not at once: onNewIntent() still needs it when Home was pressed.
         if (Build.VERSION.SDK_INT < 29) handler.postDelayed(() -> onTopResumedActivityChanged(true), 100);
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyFullscreen();
+    }
+
+    /** Hides the top status bar so the launcher fills the whole screen; swipe down from the top to show it transiently. */
+    private void applyFullscreen() {
+        boolean dark = look != null ? look.dark : isDark();
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController ic = getWindow().getInsetsController();
+            if (ic != null) {
+                ic.hide(ytFullView != null ? WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars() : WindowInsets.Type.statusBars());
+                ic.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                int light = dark ? 0 : WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ic.setSystemBarsAppearance(light, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+        } else {
+            int flags = View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+            if (ytFullView != null) flags |= View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            if (!dark) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
     }
 
     /** We are in front again, for example after Back closed the full map. */
@@ -371,6 +418,8 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(dockMap);
         unregisterReceiver(ticks);
         handler.removeCallbacks(progress);
+        android.location.Location loc = drive.where();
+        if (loc != null) prefs.edit().putFloat("lastLat", (float) loc.getLatitude()).putFloat("lastLon", (float) loc.getLongitude()).apply();
         car.stop();
         drive.stop();
         if (listening) sessions.removeOnActiveSessionsChangedListener(sessionListener);
@@ -379,13 +428,19 @@ public class MainActivity extends Activity {
         super.onStop();
     }
 
-    /** Release the moving background when hidden or under memory pressure so apps in front (e.g. Map/YouTube) get more RAM. onStart() makes it again. */
+    /** Release the moving background under memory pressure (or when hidden in Lite mode). onStart() recreates it whenever live == null. */
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (!started && (level >= TRIM_MEMORY_RUNNING_LOW || level >= TRIM_MEMORY_UI_HIDDEN)) dropLive();
+        if (!started && (level >= TRIM_MEMORY_RUNNING_CRITICAL || lowMemory() && level >= TRIM_MEMORY_UI_HIDDEN)) dropLive();
     }
 
     @Override protected void onDestroy() {
+        exitYtFullscreen();
+        destroyWeb(ytWeb);
+        ytWeb = null;
+        destroyWeb(mapWeb);
+        mapWeb = null;
+        mapWebReady = false;
         handler.removeCallbacks(driving);
         unregisterReceiver(packages);
         unregisterReceiver(installs);
@@ -410,6 +465,7 @@ public class MainActivity extends Activity {
     /** The Home button was pressed while we were already open. */
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (ytFullView != null) exitYtFullscreen();
         if (intent.getBooleanExtra("stay", false)) return; // Sent by coverMap().
         if (mapShown && !prefs.getBoolean("mapStays", false) && SystemClock.uptimeMillis() - mapDockedAt < 2500) mapWentAway(); // Once may be the driver, but not that fast every time.
         mapShown = false; // Home now lies on top of the map window.
@@ -420,7 +476,8 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (openUpdate) { openUpdate = false; build(); }
+        if (ytFullView != null) exitYtFullscreen();
+        else if (openUpdate) { openUpdate = false; build(); }
         else if (page == SPLIT && picking >= 0 && splitApp(0) != null && splitApp(1) != null) pickFor(-1);
         else if (page == SETTINGS && section.equals("paint")) { section = "road"; build(); }
         else if (page != HOME || quick) go(HOME); // Home never exits.
@@ -462,7 +519,8 @@ public class MainActivity extends Activity {
             restLeft = 0;
             handler.post(driving);
         }
-        if (key.equals("embed") || key.equals("nav")) { // Try again.
+        if (key.equals("embed") || key.equals("nav") || key.equals("mapMode")) { // Try again.
+            if (!mapMode().equals("freeform")) coverMap();
             prefs.edit().remove("mapGone").remove("mapStays").apply();
             mapFails = false;
             mapReturns = 0;
@@ -482,9 +540,9 @@ public class MainActivity extends Activity {
         boolean moving = LiveView.SCENES.contains(bg);
         look = new Look(home ? Look.unit(w, h) : Math.min(w / 1250f, h / 696f), wasDark || home && darkPicture(bg), prefs.getInt("glass", 4));
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(look.dark ? 0xFF17191C : 0xFFFBFCFD)); // Shows behind the top bar.
-        // Dark icons on a light screen.
-        if (Build.VERSION.SDK_INT >= 30) getWindow().getInsetsController().setSystemBarsAppearance(look.dark ? 0 : 8 | 16, 8 | 16);
-        else getWindow().getDecorView().setSystemUiVisibility(look.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        applyFullscreen();
+        detach(ytWeb);
+        detach(mapWeb);
         root.removeAllViews();
         clock = date = song = artist = volume = heading = wxTemp = wxText = wxRange = wxDust = null;
         art = play = mute = arrow = wxIcon = null;
@@ -772,7 +830,7 @@ public class MainActivity extends Activity {
         LinearLayout mid = box(false);
         mid.addView(gaugeCard(396, false), size(420, -1, 0));
         gap(mid, 20);
-        mid.addView(holdMusic(musicCard(404, 396), 404, 396), size(0, -1, 1));
+        mid.addView(holdMusic(youtubeLeft() ? youtubeCard(404, 396) : musicCard(404, 396), 404, 396), size(0, -1, 1));
         right.addView(mid, size(-1, 0, 396 - grow * .8f));
         gap(right, 20);
         right.addView(dock(1, false, 844 + spare * .4f), size(-1, 0, 100 + grow));
@@ -815,7 +873,7 @@ public class MainActivity extends Activity {
             boolean stage = above && b.bare && b.part.equals("music") && b.h > 150; // It lies under the sound wave of the background, which stays where it is.
             if (stage) h = (b.h - Math.max(0, grow - 16)) * ky;
             View v = b.part.equals("map") ? mapCard(h) : b.part.equals("gauge") ? gaugeCard(h, b.bare) : b.part.equals("clock") ? clockCard(w, h, b.bare, weather)
-                    : b.part.equals("weather") ? weatherCard(w) : b.part.equals("music") ? holdMusic(b.bare ? h > 150 ? musicStage() : musicLine() : musicCard(w, h), w, h) : dock(b.h > 160 ? 2 : 1, b.bare, w);
+                    : b.part.equals("weather") ? weatherCard(w) : b.part.equals("music") ? holdMusic(youtubeLeft() && h >= 180 ? youtubeCard(w, h) : b.bare ? h > 150 ? musicStage() : musicLine() : musicCard(w, h), w, h) : dock(b.h > 160 ? 2 : 1, b.bare, w);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(px(w), px(h));
             lp.leftMargin = px(b.x(!left(), tall ? 800 : 1250) * kx);
             lp.topMargin = px((bar ? b.y - grow : stage ? b.y : b.y * give) * ky);
@@ -856,7 +914,207 @@ public class MainActivity extends Activity {
         return c;
     }
 
+    private boolean youtubeLeft() { return prefs.getString("leftMode", "youtube").equals("youtube"); }
+
+    private String mapMode() { return prefs.getString("mapMode", "web"); }
+
+    private static void detach(View v) {
+        if (v != null && v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v);
+    }
+
+    private static void destroyWeb(WebView w) {
+        if (w == null) return;
+        detach(w);
+        w.stopLoading();
+        w.loadUrl("about:blank");
+        w.destroy();
+    }
+
+    private WebView ensureYtWeb() {
+        if (ytWeb != null) return ytWeb;
+        WebView w = new WebView(this);
+        w.setBackgroundColor(0xFF0F0F0F);
+        w.setFocusable(true);
+        w.setFocusableInTouchMode(true);
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        String ua = s.getUserAgentString();
+        if (ua != null) s.setUserAgentString(ua.replace("; wv", ""));
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(w, true);
+        w.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                String scheme = req.getUrl() == null ? "" : req.getUrl().getScheme();
+                return !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme));
+            }
+        });
+        w.setWebChromeClient(new WebChromeClient() {
+            @Override public void onShowCustomView(View view, CustomViewCallback callback) {
+                exitYtFullscreen();
+                ytFullView = view;
+                ytFullCallback = callback;
+                view.setBackgroundColor(0xFF000000);
+                stage.addView(view, new FrameLayout.LayoutParams(-1, -1));
+                applyFullscreen();
+            }
+            @Override public void onHideCustomView() { exitYtFullscreen(); }
+        });
+        w.loadUrl("https://m.youtube.com");
+        return ytWeb = w;
+    }
+
+    private void exitYtFullscreen() {
+        if (ytFullView == null) return;
+        stage.removeView(ytFullView);
+        ytFullView = null;
+        WebChromeClient.CustomViewCallback cb = ytFullCallback;
+        ytFullCallback = null;
+        if (cb != null) cb.onCustomViewHidden();
+        applyFullscreen();
+    }
+
+    private void openYoutubeApp() {
+        for (App a : apps) {
+            String id = (a.component.getPackageName() + " " + a.label).toLowerCase(Locale.ROOT);
+            if (a.line == R.drawable.ic_youtube || id.contains("youtube") && !id.contains("music")) { launch(a.component); return; }
+        }
+        say(Lang.t("ไม่พบแอป YouTube ในเครื่อง", "YouTube app not found"));
+    }
+
+    private View youtubeCard(float w, float h) {
+        LinearLayout card = box(true);
+        card.setBackground(round(0xFF0F0F0F, 30));
+        card.setClipToOutline(true);
+        LinearLayout bar = box(false);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(0xFF181818);
+        bar.setPadding(px(10), px(4), px(10), px(4));
+        bar.addView(ytBtn("←", Lang.t("ย้อนกลับ", "Back"), 0x24FFFFFF, 0xFFFFFFFF, v -> { if (ytWeb != null && ytWeb.canGoBack()) ytWeb.goBack(); }), size(44, 34, 0));
+        gap(bar, 6);
+        bar.addView(ytBtn("⌂", Lang.t("หน้าแรก YouTube", "YouTube Home"), 0x24FFFFFF, 0xFFFFFFFF, v -> { if (ytWeb != null) ytWeb.loadUrl("https://m.youtube.com"); }), size(44, 34, 0));
+        bar.addView(new Space(this), size(0, 1, 1));
+        bar.addView(ytBtn("♫ " + Lang.t("เพลง", "Music"), Lang.t("สลับเป็นปุ่มควบคุมเพลง", "Switch to music controls"), 0x24FFFFFF, 0xFFFFFFFF, v -> set("leftMode", "music")), size(-2, 34, 0));
+        gap(bar, 6);
+        bar.addView(ytBtn("↗", Lang.t("เปิดแอป YouTube เต็มจอ", "Open YouTube app"), 0xCCFF0033, 0xFFFFFFFF, v -> openYoutubeApp()), size(44, 34, 0));
+        card.addView(bar, size(-1, 44, 0));
+        WebView web = ensureYtWeb();
+        detach(web);
+        card.addView(web, size(-1, 0, 1));
+        return card;
+    }
+
+    private TextView ytBtn(String label, String desc, int bg, int fg, View.OnClickListener l) {
+        TextView t = text(label, 17, fg, true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(px(10), 0, px(10), 0);
+        t.setContentDescription(desc);
+        press(t, bg, 17, l);
+        return t;
+    }
+
+    private WebView ensureMapWeb() {
+        if (mapWeb != null) return mapWeb;
+        mapWebReady = false;
+        WebView w = new WebView(this);
+        w.setBackgroundColor(look != null && look.dark ? 0xFF181C22 : 0xFFE8ECEF);
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        w.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                mapWebReady = true;
+                initEmbeddedMap();
+            }
+        });
+        w.loadUrl("file:///android_asset/map.html");
+        return mapWeb = w;
+    }
+
+    private void initEmbeddedMap() {
+        if (mapWeb == null || !mapWebReady) return;
+        android.location.Location loc = drive.where();
+        double lat = loc != null ? loc.getLatitude() : prefs.getFloat("lastLat", 13.7563f);
+        double lon = loc != null ? loc.getLongitude() : prefs.getFloat("lastLon", 100.5018f);
+        String lang = Lang.thai() ? "th" : "en";
+        boolean dark = look != null && look.dark;
+        mapWeb.evaluateJavascript(String.format(Locale.US, "window.setInitial && window.setInitial(%.6f, %.6f, '%s', %b);", lat, lon, lang, dark), null);
+        syncMapPos();
+    }
+
+    private void syncMapTheme() {
+        if (mapWeb == null || !mapWebReady || look == null) return;
+        mapWeb.evaluateJavascript("window.setDark && window.setDark(" + look.dark + ");", null);
+    }
+
+    private void syncMapPos() {
+        if (mapWeb == null || !mapWebReady) return;
+        android.location.Location loc = drive.where();
+        if (loc == null) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - lastSavedLocAt > 30_000) {
+            lastSavedLocAt = now;
+            prefs.edit().putFloat("lastLat", (float) loc.getLatitude()).putFloat("lastLon", (float) loc.getLongitude()).apply();
+        }
+        boolean hasH = !Float.isNaN(drive.facing);
+        float hdg = hasH ? drive.facing : 0f;
+        mapWeb.evaluateJavascript(String.format(Locale.US, "window.setPos && window.setPos(%.6f, %.6f, %.1f, %b, %d);",
+                loc.getLatitude(), loc.getLongitude(), hdg, hasH, drive.speed), null);
+    }
+
+    private void openFullMap() {
+        Intent i = getPackageManager().getLaunchIntentForPackage(mapPackage());
+        if (i == null) { say(Lang.t("ไม่เจอในเครื่อง: ", "Not found: ") + mapName()); return; }
+        openFull(i);
+    }
+
+    private void restartLauncher() {
+        SharedPreferences.Editor e = prefs.edit().remove("mapGone").remove("mapStays").remove("windowsOffIn").remove("windowed");
+        for (String k : prefs.getAll().keySet()) if (k.startsWith("task:")) e.remove(k);
+        e.apply();
+        mapFails = false;
+        mapReturns = hunts = 0;
+        notMaps.clear();
+        exitYtFullscreen();
+        destroyWeb(ytWeb);
+        ytWeb = null;
+        destroyWeb(mapWeb);
+        mapWeb = null;
+        mapWebReady = false;
+        dropLive();
+        coverMap();
+        quick = false;
+        page = HOME;
+        say(Lang.t("รีเซ็ตหน้าจอและเริ่มแอปใหม่แล้ว", "Launcher restarted and windows reset"));
+        recreate();
+    }
+
     private View mapCard(float h) {
+        if (mapMode().equals("web")) {
+            FrameLayout card = new FrameLayout(this);
+            card.setBackground(round(look.dark ? 0xFF181C22 : 0xFFE8ECEF, 30));
+            card.setClipToOutline(true);
+            WebView web = ensureMapWeb();
+            detach(web);
+            card.addView(web, new FrameLayout.LayoutParams(-1, -1));
+            syncMapTheme();
+            syncMapPos();
+            TextView open = ytBtn(mapName() + " ↗", Lang.t("เปิดแอปแผนที่เต็มจอ", "Open map app full screen"),
+                    look.dark ? 0xCC14181E : 0xE6FFFFFF, look.dark ? 0xFFFFFFFF : 0xFF111827, v -> openFullMap());
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, px(40), Gravity.TOP | Gravity.END);
+            lp.setMargins(px(10), px(10), px(10), px(10));
+            card.addView(open, lp);
+            return card;
+        }
         boolean docked = canDock() && getPackageManager().getLaunchIntentForPackage(mapPackage()) != null; // The map itself fills the card.
         float room = h - (docked ? 24 : 108);
         boolean flat = room < 190; // Too low for words under the arrow.
@@ -935,7 +1193,7 @@ public class MainActivity extends Activity {
             prefs.edit().putInt("meter", (prefs.getInt("meter", 0) + 1) % 3).apply();
             showCar();
         });
-        gauge.setOnLongClickListener(v -> car.trip >= 0 && editMeter());
+        gauge.setOnLongClickListener(v -> editMeter());
         showCar();
         if (session != null) gauge.setDrive(session.time());
         if (!prefs.getBoolean("compass", true)) card.addView(gauge, size(-1, 0, 1));
@@ -1002,13 +1260,8 @@ public class MainActivity extends Activity {
     private void odoMoved() {
         int nowOdo = odo();
         if (look == null || nowOdo == shownOdo) return;
-        if (car.trip < 0 && shownOdo > 0 && nowOdo > shownOdo) {
-            float full = Math.max(1f, prefs.getFloat("evFull", 301f));
-            float remain = Math.max(0f, prefs.getFloat("evRange", full) - (nowOdo - shownOdo));
-            prefs.edit().putFloat("evRange", remain).apply();
-            if (gauge != null) gauge.setEv(Math.round(remain * 100f / full), remain);
-        }
-        if (strip != null) { shownOdo = nowOdo; fillStrip(); }
+        shownOdo = nowOdo;
+        if (strip != null) fillStrip();
         else if (page == CARE && !updateShown && !(getCurrentFocus() instanceof EditText)) build();
     }
 
@@ -1116,6 +1369,10 @@ public class MainActivity extends Activity {
             in.addView(volumeRow(), size(-1, -2, 0));
         }
         card.addView(in, new FrameLayout.LayoutParams(-1, -1));
+        TextView toYt = ytBtn("▶ YouTube", Lang.t("สลับเป็นจอ YouTube", "Switch to YouTube"), 0xB30F0F0F, 0xFFFFFFFF, v -> set("leftMode", "youtube"));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, px(36), Gravity.TOP | Gravity.END);
+        lp.setMargins(px(12), px(12), px(12), px(12));
+        card.addView(toYt, lp);
         return card;
     }
 
@@ -1272,7 +1529,9 @@ public class MainActivity extends Activity {
         gap(p, 16);
         LinearLayout two = box(false);
         two.addView(pill(Lang.t("แบ่งจอ", "Split screen"), look.soft, look.ink, v -> openSplit()), size(0, -1, 1));
-        gap(two, 12);
+        gap(two, 10);
+        two.addView(pill(Lang.t("รีเซ็ตแอป", "Restart"), look.soft, look.ink, v -> restartLauncher()), size(0, -1, 1));
+        gap(two, 10);
         two.addView(pill(Lang.t("ตั้งค่ารถ", "Car settings"), look.soft, look.ink, v -> openCarSettings()), size(0, -1, 1));
         p.addView(two, size(-1, 60, 0));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(px(500), -2, (left() ? Gravity.START : Gravity.END) | Gravity.BOTTOM);
@@ -1623,8 +1882,15 @@ public class MainActivity extends Activity {
         words(list, Lang.t("ใช้แสดงแผนที่ในการ์ดและแบ่งจอ ทำครั้งเดียว", "For the map in its card and for split screen. You do this once"));
         step(list, 1, maker, Lang.t("เปิดตัวเลือกสำหรับนักพัฒนา", "Turn on Developer options"), Lang.t("เลื่อนลงไปแตะ \"หมายเลขบิลด์\" ติดกัน 7 ครั้ง ถ้าเครื่องถามรหัส ให้ถามร้านที่ติดตั้ง", "Scroll down and tap \"Build number\" 7 times. If the unit asks for a password, ask the shop that installed it"), new Intent(Settings.ACTION_DEVICE_INFO_SETTINGS));
         step(list, 2, windows, Lang.t("เปิดหน้าต่างรูปแบบอิสระ", "Turn on freeform windows"), Lang.t("เปิดสวิตช์ \"เปิดใช้หน้าต่างรูปแบบอิสระ\" ใกล้ล่างสุดของหน้า", "Turn on \"Enable freeform windows\", near the bottom of the page"), maker ? new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) : null);
-        step(list, 3, false, Lang.t("รีสตาร์ทจอ", "Restart the unit"), Lang.t("กดรีสตาร์ทที่ตัวเครื่อง แค่ดับรถอาจไม่พอ", "Use the unit's own restart. Turning the car off may not be enough"), null);
-        words(list, Lang.t("ถ้าทำไม่ได้ CarOps ยังใช้ได้ แผนที่และแอปอื่นจะเปิดเต็มจอ", "If this does not work, you can still use CarOps. The map and other apps open full screen"));
+        stepAction(list, 3, false, Lang.t("รีสตาร์ทจอ (หรือลองใช้เลย)", "Restart the unit (or try now)"),
+                Lang.t("บางเครื่องต้องรีสตาร์ทจอจึงจะใช้หน้าต่างได้ หากรีสตาร์ทยากให้ลองกด \"ลองใช้เลย\" หรือเลือกแผนที่แบบ \"ในกรอบ\" ซึ่งไม่ต้องรีสตาร์ท", "Some units need a restart for windows. If restarting is hard, tap \"Try now\" or use Embedded map mode which needs no restart"),
+                windows ? Lang.t("ลองใช้เลย", "Try now") : null, () -> {
+                    prefs.edit().remove("windowsOffIn").remove("mapGone").remove("mapStays").apply();
+                    mapFails = false;
+                    mapReturns = 0;
+                    go(HOME);
+                });
+        words(list, Lang.t("ถ้าทำไม่ได้ CarOps ยังใช้ได้ แผนที่ในกรอบและ YouTube ยังใช้งานได้ตามปกติ", "If this does not work, Embedded map and YouTube still work inside their frames"));
     }
 
     private TextView words(LinearLayout list, String s) {
@@ -1638,6 +1904,10 @@ public class MainActivity extends Activity {
     }
 
     private void step(LinearLayout list, int n, boolean done, String name, String how, Intent go) {
+        stepAction(list, n, done, name, how, go == null ? null : Lang.t("เปิด", "Open"), go == null ? null : () -> helpAway = open(go.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)));
+    }
+
+    private void stepAction(LinearLayout list, int n, boolean done, String name, String how, String label, Runnable action) {
         LinearLayout r = box(false);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(0, px(18), 0, px(18));
@@ -1653,9 +1923,9 @@ public class MainActivity extends Activity {
         t.setLineSpacing(0, 1.15f);
         words.addView(t);
         r.addView(words, size(0, -2, 1));
-        if (done || go != null) {
+        if (done || label != null && action != null) {
             gap(r, 24);
-            TextView b = done ? text(Lang.t("เสร็จแล้ว", "Done"), 21, look.dim, false) : pill(Lang.t("เปิด", "Open"), look.accent, look.onAccent, v -> helpAway = open(go.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))); // Or it shows the page of the last step again.
+            TextView b = done ? text(Lang.t("เสร็จแล้ว", "Done"), 21, look.dim, false) : pill(label, look.accent, look.onAccent, v -> action.run());
             if (!done) b.setContentDescription(name);
             r.addView(b, size(-2, done ? -2 : 68, 0));
         }
@@ -1697,6 +1967,7 @@ public class MainActivity extends Activity {
                 c.addView(scroll(looks), size(-1, 0, 1));
                 c = looks;
                 row(c, Lang.t("พวงมาลัยอยู่ฝั่ง", "Steering wheel"), Lang.t("ปุ่มที่ใช้บ่อยจะอยู่ใกล้คนขับ", "Keeps the main buttons near the driver"), segments("side", "right", false, "left", Lang.t("ซ้าย", "Left"), "right", Lang.t("ขวา", "Right")), -2, 66);
+                row(c, Lang.t("การ์ดฝั่งซ้าย", "Left card"), Lang.t("แสดงจอ YouTube ในกรอบ หรือปุ่มควบคุมเพลง", "Show embedded YouTube or music controls"), segments("leftMode", "youtube", false, "youtube", "YouTube", "music", Lang.t("ควบคุมเพลง", "Music")), -2, 66);
                 row(c, Lang.t("ขนาดเมนู", "Menu size"), Lang.t("แถบแอปบนหน้าหลัก และหน้าแอปทั้งหมด", "The app bar on the home screen, and All apps"), segments("menuSize", "normal", false, "small", Lang.t("เล็ก", "Small"), "normal", Lang.t("ปกติ", "Normal"), "big", Lang.t("ใหญ่", "Large")), -2, 66);
                 row(c, Lang.t("ไอคอน", "Icons"), Lang.t("โลหะเรียบ หรือลายเส้น", "Smooth metal, or lines"), iconChoice(), -2, 66);
                 row(c, Lang.t("หน้าปัดความเร็ว", "Speedometer"), Lang.t("ธีมถนนกับโล่งใช้ตัวเลขล้วน", "Not in My road or Minimal"), segments("dial", AUTO, false, AUTO, Lang.t("ตามธีม", "By theme"), "ticks", Lang.t("ขีด", "Marks"), "metal", Lang.t("โลหะ", "Metal"), "glow", Lang.t("วงแสง", "Ring"), "line", Lang.t("เส้นแสง", "Line")), -2, 66);
@@ -1727,9 +1998,16 @@ public class MainActivity extends Activity {
                 row(c, Lang.t("รายการดูแลรถ", "Car care items"), Lang.t("ทั้งหมด ", "Total: ") + care.items.size() + Lang.t(" รายการ", ""), pill(Lang.t("จัดการ", "Manage"), look.soft, look.ink, v -> go(CARE)), -2, 64);
                 break;
             case "map":
+                LinearLayout maps = box(true);
+                c.addView(scroll(maps), size(-1, 0, 1));
+                c = maps;
                 row(c, Lang.t("แอปแผนที่", "Map app"), mapName(), pill(Lang.t("เลือกแอป", "Choose app"), look.soft, look.ink, v -> { slot = MAP_SLOT; section = "apps"; build(); }), -2, 64);
-                row(c, Lang.t("แสดงแผนที่ในการ์ด", "Show map in the card"), mapGone() ? Lang.t("เครื่องนี้ปิดหน้าต่างแผนที่เอง ปิดแล้วเปิดสวิตช์เพื่อลองใหม่", "This unit closes the map window. Turn off and on to try again") : windowsAllowed() ? Lang.t("ถ้าปิด แผนที่จะเปิดเต็มจอเมื่อแตะการ์ด", "If off, tapping the card opens the map full screen") : Lang.t("เครื่องนี้ยังไม่ได้เปิดโหมดหน้าต่าง", "Window mode is off on this unit"),
-                        windowsAllowed() ? toggle("embed") : pill(Lang.t("วิธีเปิด", "How to"), look.soft, look.ink, v -> help(false)), windowsAllowed() ? 104 : -2, windowsAllowed() ? 60 : 64);
+                row(c, Lang.t("แผนที่ในการ์ด", "Map in card"), Lang.t("ในกรอบ: แผนที่สดในกรอบ ไม่ต้องรีสตาร์ทจอ / หน้าต่างแอป: ใช้แอปแผนที่จริงแบบหน้าต่าง", "Embedded: live map in frame, no restart needed / Freeform: native map window"),
+                        segments("mapMode", "web", false, "web", Lang.t("ในกรอบ", "Embedded"), "freeform", Lang.t("หน้าต่างแอป", "Freeform"), "button", Lang.t("ปุ่มเปิด", "Button")), -2, 66);
+                if (mapMode().equals("freeform") && !windowsAllowed()) {
+                    row(c, Lang.t("โหมดหน้าต่าง", "Window mode"), Lang.t("เครื่องนี้ยังไม่ได้เปิดโหมดหน้าต่างสำหรับแอปจริง", "Window mode is off on this unit"),
+                            pill(Lang.t("วิธีเปิด", "How to"), look.soft, look.ink, v -> help(false)), -2, 64);
+                }
                 row(c, Lang.t("แสดงอากาศ", "Show weather"), Lang.t("ส่งตำแหน่งโดยประมาณไปที่ Open-Meteo", "Sends your approximate location to Open-Meteo"), toggle("wx"), 104, 60);
                 row(c, Lang.t("แสดงค่าฝุ่น PM2.5", "Show PM2.5 dust"), Dust.known(prefs) ? Dust.value(prefs) + " " + Dust.text(prefs) + ", " + Dust.source(prefs) : Lang.t("เฉลี่ย 24 ชม. จากสถานีวัดของ Air4Thai ที่ใกล้รถที่สุด", "24-hour average from the nearest Air4Thai station"), toggle("pm"), 104, 60);
                 break;
@@ -1743,6 +2021,7 @@ public class MainActivity extends Activity {
                 }), -2, 64);
                 row(c, Lang.t("ควบคุมเพลง", "Music control"), listening ? Lang.t("เปิดสิทธิ์แล้ว", "Allowed") : Lang.t("ให้เห็นชื่อเพลงและกดเปลี่ยนเพลงได้", "Shows the song and lets you change it"), pill(listening ? Lang.t("ดูสิทธิ์", "View") : Lang.t("เปิดสิทธิ์", "Allow"), look.soft, look.ink,
                         v -> askMusic()), -2, 64);
+                row(c, Lang.t("เริ่มแอปใหม่และรีเซ็ตหน้าต่าง", "Restart launcher & reset windows"), Lang.t("โหลดหน้าหลัก YouTube แผนที่ และกรอบหน้าต่างใหม่โดยไม่ต้องรีสตาร์ทจอรถ", "Reload home, YouTube, map and window state without rebooting the unit"), pill(Lang.t("เริ่มใหม่", "Restart"), look.soft, look.ink, v -> restartLauncher()), -2, 64);
                 row(c, Lang.t("ตั้งค่าของจอรถ", "Car unit settings"), Lang.t("เสียง หน้าจอ Wi-Fi และบลูทูธ", "Sound, display, Wi-Fi and Bluetooth"), pill(Lang.t("เปิด", "Open"), look.soft, look.ink, v -> openCarSettings()), -2, 64);
                 row(c, Lang.t("ที่มาของรถและภาพ", "Cars and pictures by"), Lang.t("ผู้สร้างโมเดลรถและสัญญาอนุญาต", "The makers of the car models, and licences"), pill(Lang.t("ดู", "View"), look.soft, look.ink, v -> credits()), -2, 64);
                 row(c, Lang.t("หน้าหลักเดิม", "Original home screen"), Lang.t("สลับกลับไปใช้ launcher ที่มากับเครื่อง", "Switch back to the launcher that came with the unit"), pill(Lang.t("เปลี่ยน", "Change"), look.soft, look.ink,
@@ -2614,7 +2893,7 @@ public class MainActivity extends Activity {
                 || getPackageManager().hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT);
     }
 
-    private boolean canDock() { return windowsAllowed() && !mapFails && prefs.getBoolean("embed", true); }
+    private boolean canDock() { return mapMode().equals("freeform") && windowsAllowed() && !mapFails && prefs.getBoolean("embed", true); }
 
     private void stopDocking() {
         mapFails = true;
@@ -2728,14 +3007,18 @@ public class MainActivity extends Activity {
     /** A gap of two means that maps got a new task between the probes. */
     private void foundTask(String app, int before, int after, Rect at, int mine) {
         int task = prefs.getInt("task:" + app, 0);
+        int on = page;
         if (after - before == 2) {
-            prefs.edit().putInt("task:" + app, before + 1).apply();
-            shrinkMap(before + 1, at, page, mine); // Android shifts a new window that would exactly cover an older one, even one that Back is just closing.
+            int fresh = before + 1;
+            prefs.edit().putInt("task:" + app, fresh).apply();
+            shrinkMap(fresh, at, on, mine); // Android shifts a new window that would exactly cover an older one, even one that Back is just closing.
+            handler.postDelayed(() -> shrinkMap(fresh, at, on, mine), 300);
         } else if (after - before == 1 && task > 0) {
             // It was open already, perhaps in full or in the place of another theme. The first call makes it a window, the second sets its size.
-            int on = page;
             shrinkMap(task, at, on, mine);
             handler.postDelayed(() -> shrinkMap(task, at, on, mine), 250);
+        } else if (after - before == 1 && task == 0 && on == HOME && OLD_WINDOWS && lastProbe > 0) {
+            huntMap();
         }
     }
 
@@ -2904,6 +3187,11 @@ public class MainActivity extends Activity {
     private void showSpeed() {
         odoMoved();
         feed();
+        if (car.trip < 0 && gauge != null) {
+            float full = Math.max(1f, prefs.getFloat("evFull", 301f));
+            float remain = Math.max(0f, Math.min(full, prefs.getFloat("evRange", full)));
+            gauge.setEv(Math.round(remain * 100f / full), remain);
+        }
         int v = drive.speed;
         if (splitSpeed != null) {
             splitSpeed.setText((v < 0 ? "--" : String.valueOf(v)) + Lang.t(" กม./ชม.", " km/h"));
@@ -2914,8 +3202,9 @@ public class MainActivity extends Activity {
         backdrop.setSpeed(prefs.getBoolean("glow", true) ? Math.min(1, Math.max(0, v) / (float) GaugeView.MAX) : 0);
         boolean moving = !Float.isNaN(drive.bearing);
         if (compass != null) compass.set(drive.facing, moving);
-        arrow.setRotation(moving ? drive.bearing : 0);
-        heading.setText(moving ? Lang.t("มุ่งหน้าทิศ", "Heading ") + CompassView.name(drive.bearing) : Lang.t("แตะเพื่อเปิด", "Tap to open"));
+        if (arrow != null) arrow.setRotation(moving ? drive.bearing : 0);
+        if (heading != null) heading.setText(moving ? Lang.t("มุ่งหน้าทิศ", "Heading ") + CompassView.name(drive.bearing) : Lang.t("แตะเพื่อเปิด", "Tap to open"));
+        syncMapPos();
         if (drive.where() != null && (needWeather() || needDust())) refreshWeather();
     }
 
@@ -3322,12 +3611,50 @@ public class MainActivity extends Activity {
 
     private boolean canBright() { return Settings.System.canWrite(this); }
 
+    private int sysInt(String name, int fallback) {
+        try {
+            android.content.res.Resources r = android.content.res.Resources.getSystem();
+            int id = r.getIdentifier(name, "integer", "android");
+            return id != 0 ? r.getInteger(id) : fallback;
+        } catch (RuntimeException e) { return fallback; }
+    }
+
     private View brightness() {
         int now = Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 200);
-        SeekBar s = slider(245, Math.max(0, Math.min(245, now - 10)), v -> { // Never below 10, so the screen cannot go black.
-            if (!canBright()) return;
-            Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
-            Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, v + 10);
+        int sysMax = sysInt("config_screenBrightnessSettingMaximum", 255);
+        int rawMax = sysMax > 0 ? sysMax : 255;
+        final int max = now <= rawMax ? rawMax : now <= 255 ? 255 : now <= 1023 ? 1023 : now <= 2047 ? 2047 : now <= 4095 ? 4095 : now;
+        // Keep at least 15% of hardware max so automotive PWM backlights never cut off to a black screen.
+        final int min = Math.min(max - 1, Math.max(sysInt("config_screenBrightnessSettingMinimum", 10), Math.round(max * .15f)));
+        int span = Math.max(1, max - min);
+        int start = Math.max(0, Math.min(100, Math.round((now - min) * 100f / span)));
+        long[] lastWrite = {0};
+        int[] pending = {-1};
+        Runnable apply = () -> {
+            if (!canBright() || pending[0] < 0) return;
+            int target = Math.max(min, Math.min(max, min + Math.round(pending[0] * span / 100f)));
+            try {
+                if (Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                        != Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL) {
+                    Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+                }
+                Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, target);
+            } catch (RuntimeException e) { Log.w("CarOps", "brightness", e); }
+        };
+        SeekBar s = slider(100, start, v -> {});
+        s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int v, boolean user) {
+                if (!user || !canBright()) return;
+                pending[0] = v;
+                long t = SystemClock.uptimeMillis();
+                if (t - lastWrite[0] >= 60) { lastWrite[0] = t; apply.run(); }
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) {}
+            @Override public void onStopTrackingTouch(SeekBar b) {
+                if (!canBright() || pending[0] < 0) return;
+                lastWrite[0] = SystemClock.uptimeMillis();
+                apply.run();
+            }
         });
         if (!canBright()) s.setOnTouchListener((v, e) -> {
             if (e.getAction() == android.view.MotionEvent.ACTION_UP) open(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.fromParts("package", getPackageName(), null)));

@@ -60,7 +60,7 @@ final class LiveView extends GLSurfaceView implements GLSurfaceView.Renderer, Ch
 
     // Screen thread.
     private boolean showing;
-    private int level, tick;
+    private int level, tick, fixedWide, fixedHigh;
     private volatile int roadWide;
     private final Runnable slow = this::next;
 
@@ -157,7 +157,11 @@ final class LiveView extends GLSurfaceView implements GLSurfaceView.Renderer, Ch
         // The bar with the apps grows with the height, so lift the car above it.
         float lift = !state.scene.equals("road") ? 0 : Look.tall(w, h) ? 120 : 124 * (vh / 696 - 1);
         queueEvent(() -> { view[0] = 640 - 640 * vw / 1250; view[1] = 750 - vh + lift; view[2] = vw; view[3] = vh; });
-        getHolder().setFixedSize(across, down);
+        if (across != fixedWide || down != fixedHigh) {
+            fixedWide = across;
+            fixedHigh = down;
+            getHolder().setFixedSize(across, down);
+        }
     }
 
     // ---- Drawing thread ----
@@ -185,6 +189,8 @@ final class LiveView extends GLSurfaceView implements GLSurfaceView.Renderer, Ch
         wide = w;
         high = h;
         last = 0;
+        busy = true;
+        requestRender();
     }
 
     @Override public void onDrawFrame(GL10 g) {
@@ -278,8 +284,13 @@ final class LiveView extends GLSurfaceView implements GLSurfaceView.Renderer, Ch
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, layer);
             GLES30.glFramebufferRenderbuffer(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_RENDERBUFFER, layerStore);
         }
-        aim();
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, layer);
+        if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) != GLES30.GL_FRAMEBUFFER_COMPLETE) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+            GLES30.glViewport(0, 0, wide, high);
+            return paint();
+        }
+        aim();
         GLES30.glViewport(0, 0, w, h);
         boolean ok = road.drawRoad();
         GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, 0);
