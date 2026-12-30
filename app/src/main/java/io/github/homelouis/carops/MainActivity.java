@@ -777,7 +777,7 @@ public class MainActivity extends Activity {
         gap(right, 20);
         right.addView(dock(1, false, 844 + spare * .4f), size(-1, 0, 100 + grow));
         all.addView(right, size(0, -1, 1));
-        if (left()) for (LinearLayout l : new LinearLayout[]{all, top, mid}) mirror(l);
+        if (!left()) for (LinearLayout l : new LinearLayout[]{all, top, mid}) mirror(l);
         return all;
     }
 
@@ -817,7 +817,7 @@ public class MainActivity extends Activity {
             View v = b.part.equals("map") ? mapCard(h) : b.part.equals("gauge") ? gaugeCard(h, b.bare) : b.part.equals("clock") ? clockCard(w, h, b.bare, weather)
                     : b.part.equals("weather") ? weatherCard(w) : b.part.equals("music") ? holdMusic(b.bare ? h > 150 ? musicStage() : musicLine() : musicCard(w, h), w, h) : dock(b.h > 160 ? 2 : 1, b.bare, w);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(px(w), px(h));
-            lp.leftMargin = px(b.x(left(), tall ? 800 : 1250) * kx);
+            lp.leftMargin = px(b.x(!left(), tall ? 800 : 1250) * kx);
             lp.topMargin = px((bar ? b.y - grow : stage ? b.y : b.y * give) * ky);
             all.addView(v, lp);
             if (!arrive || b.part.equals("map")) continue; // The real map window must not chase a moving card.
@@ -2015,7 +2015,7 @@ public class MainActivity extends Activity {
                 if (on) ring.setStroke(px(4), look.accent);
                 frame.setBackground(ring);
                 frame.setPadding(px(6), px(6), px(6), px(6));
-                Theme.Thumb pic = new Theme.Thumb(this, t, thumb(t.background), look, left());
+                Theme.Thumb pic = new Theme.Thumb(this, t, thumb(t.background), look, !left());
                 pic.setBackground(round(look.soft, 18));
                 pic.setClipToOutline(true);
                 frame.addView(pic, new FrameLayout.LayoutParams(-1, -1));

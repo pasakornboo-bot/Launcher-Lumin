@@ -47,7 +47,7 @@ final class Road {
      */
     private static final float[][] TURNED = {{150, 270, 12}, {80, 270, 12}, {-150, 310, 12.3f}, {40, 280, 12}, {-100, 290, 14}, {60, 300, 13.5f}, {-100, 300, 12.5f},
             {-100, 290, 12}, {-200, 270, 14.8f}, {-250, 280, 14.8f}, {-250, 280, 14.8f}, {-250, 280, 14.8f}, {110, 240, 16.5f}, {-50, 310, 13.5f}, {-150, 310, 12.5f},
-            {-150, 270, 12.5f}, {0, 320, 12.8f}, {110, 200, 16.5f}, {60, 300, 10}, {230, 400, 13.5f}};
+            {-150, 270, 12.5f}, {0, 300, 0}, {0, 320, 12.8f}, {110, 200, 16.5f}, {60, 300, 10}, {230, 400, 13.5f}};
 
     /** Something standing or driving beside us, drawn far to near. */
     private static final class Thing {
@@ -307,6 +307,14 @@ final class Road {
         float[] turned = TURNED[Math.max(0, LiveView.CARS.indexOf(car))];
         GLES30.glUniform3f(quad.at("k"), turned[0] / 600, turned[1] / 600, turned[2] / 780);
         float pale = CarPaint.pale(colour), g = carGain * (1 - .28f * pale * in01(carGain - .9f)) + flash * .7f, low = sunUp * sunLow * (.45f - .25f * pale);
+        if ("lumin".equals(car)) {
+            float w = CAR_W * .84f, h = CAR_H * .84f, lx = x + (CAR_W - w) * .5f, ly = y + (CAR_H - h) * .72f;
+            put(0, lx, ly, w, h, tint[0] * g + low * sun[0], tint[1] * g + low * sun[1], tint[2] * g + low * sun[2], 1);
+            if (lights == null || brake < .01f) return;
+            Gl.bind(0, lights);
+            put(6, lx, ly, w, h, brake, brake, brake, 1);
+            return;
+        }
         put(3, x, y, CAR_W, CAR_H, tint[0] * g + low * sun[0], tint[1] * g + low * sun[1], tint[2] * g + low * sun[2], 1);
         if (lights == null || brake < .01f) return;
         Gl.bind(1, lights);
