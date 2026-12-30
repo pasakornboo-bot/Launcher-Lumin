@@ -16,8 +16,8 @@ import java.util.Locale;
 /** Car care list: each item is due on a date or at an odometer reading. */
 final class Care {
     /** The starting items, in Thai and English, so they follow the system language until renamed. */
-    private static final String[][] NAMES = {{"พ.ร.บ.", "Compulsory insurance"}, {"ภาษีรถ", "Road tax"}, {"น้ำมันเครื่อง", "Engine oil"},
-            {"ไส้กรองอากาศ", "Air filter"}, {"ยางรถ", "Tyres"}, {"รายการใหม่", "New item"}};
+    private static final String[][] NAMES = {{"พ.ร.บ.", "Compulsory insurance"}, {"ภาษีรถ", "Road tax"}, {"ตรวจเช็คระยะ EV", "EV service"},
+            {"กรองแอร์", "Cabin filter"}, {"ยางรถ", "Tyres"}, {"รายการใหม่", "New item"}};
 
     private static String localName(String name) {
         for (String[] n : NAMES) if (name.equals(n[0]) || name.equals(n[1])) return Lang.t(n[0], n[1]);
@@ -62,8 +62,8 @@ final class Care {
         else {
             add("พ.ร.บ.", true, 0);
             add("ภาษีรถ", true, 0);
-            add("น้ำมันเครื่อง", false, 10000);
-            add("ไส้กรองอากาศ", false, 20000);
+            add("ตรวจเช็คระยะ EV", false, 10000);
+            add("กรองแอร์", false, 20000);
             add("ยางรถ", false, 50000);
         }
     }

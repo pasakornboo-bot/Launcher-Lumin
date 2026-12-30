@@ -379,10 +379,10 @@ public class MainActivity extends Activity {
         super.onStop();
     }
 
-    /** On units with little memory the moving background makes room for the app in front. onStart() makes it again. */
+    /** Release the moving background when hidden or under memory pressure so apps in front (e.g. Map/YouTube) get more RAM. onStart() makes it again. */
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (!started && lowMemory() && level >= TRIM_MEMORY_RUNNING_LOW && level != TRIM_MEMORY_UI_HIDDEN) dropLive();
+        if (!started && (level >= TRIM_MEMORY_RUNNING_LOW || level >= TRIM_MEMORY_UI_HIDDEN)) dropLive();
     }
 
     @Override protected void onDestroy() {
@@ -1000,8 +1000,15 @@ public class MainActivity extends Activity {
 
     /** The distance grew while a page is open. Never rebuild the care page under someone who is typing. */
     private void odoMoved() {
-        if (look == null || odo() == shownOdo) return;
-        if (strip != null) { shownOdo = odo(); fillStrip(); }
+        int nowOdo = odo();
+        if (look == null || nowOdo == shownOdo) return;
+        if (car.trip < 0 && shownOdo > 0 && nowOdo > shownOdo) {
+            float full = Math.max(1f, prefs.getFloat("evFull", 301f));
+            float remain = Math.max(0f, prefs.getFloat("evRange", full) - (nowOdo - shownOdo));
+            prefs.edit().putFloat("evRange", remain).apply();
+            if (gauge != null) gauge.setEv(Math.round(remain * 100f / full), remain);
+        }
+        if (strip != null) { shownOdo = nowOdo; fillStrip(); }
         else if (page == CARE && !updateShown && !(getCurrentFocus() instanceof EditText)) build();
     }
 
@@ -2864,7 +2871,12 @@ public class MainActivity extends Activity {
         if (gauge == null) return;
         int meter = prefs.getInt("meter", 0);
         String km = Lang.t(" กม.", " km");
-        if (car.trip < 0) gauge.setCar(car.average, null, null);
+        if (car.trip < 0) {
+            float full = Math.max(1f, prefs.getFloat("evFull", 301f));
+            float remain = Math.max(0f, Math.min(full, prefs.getFloat("evRange", full)));
+            int pct = Math.round(remain * 100f / full);
+            gauge.setEv(pct, remain);
+        }
         else if (meter == 1) gauge.setCar(car.average, distance(prefs.getFloat("tripB", 0) / 1000), Lang.t("ทริป B", "Trip B") + km);
         else if (meter == 2) gauge.setCar(car.average, odo() == 0 ? "--" : String.valueOf(odo()), "ODO" + km);
         else gauge.setCar(car.average, distance(car.trip), Lang.t("ทริป A", "Trip A") + km);
@@ -2875,7 +2887,14 @@ public class MainActivity extends Activity {
     /** The car does not send trip B or the odometer, so CarOps keeps both and the driver can correct them. */
     private boolean editMeter() {
         int meter = prefs.getInt("meter", 0);
-        if (meter == 1) askNumber(Lang.t("ทริป B (กม.) ใส่ 0 เพื่อเริ่มใหม่", "Trip B (km), 0 to start again"), Math.round(prefs.getFloat("tripB", 0) / 1000),
+        if (car.trip < 0) askNumber(Lang.t("ระยะทางที่วิ่งได้ตอนนี้ (กม.) ใส่ 0 = ชาร์จเต็ม 100%", "Remaining EV range (km), 0 = full 100%"),
+                Math.round(prefs.getFloat("evRange", prefs.getFloat("evFull", 301f))),
+                n -> {
+                    float full = Math.max(1f, prefs.getFloat("evFull", 301f));
+                    prefs.edit().putFloat("evRange", n <= 0 ? full : Math.min(full, n)).apply();
+                    showCar();
+                });
+        else if (meter == 1) askNumber(Lang.t("ทริป B (กม.) ใส่ 0 เพื่อเริ่มใหม่", "Trip B (km), 0 to start again"), Math.round(prefs.getFloat("tripB", 0) / 1000),
                 n -> { prefs.edit().putFloat("tripB", n * 1000f).apply(); showCar(); });
         else if (meter == 2) askNumber(Lang.t("เลขไมล์ตอนนี้ (กม.)", "Current odometer (km)"), odo(), this::setOdo);
         else say(Lang.t("ทริป A มาจากรถ รีเซ็ตได้ที่หน้าปัดรถ", "Trip A comes from the car. Reset it on the dashboard."));

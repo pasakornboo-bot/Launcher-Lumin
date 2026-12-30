@@ -26,8 +26,8 @@ final class GaugeView extends View {
     private final RectF arc = new RectF(-160, -160, 160, 160);
     private float shown;
     private int speed = -1;
-    private boolean over;
-    private String fuel, trip, tripName, drive;
+    private boolean over, lowBattery;
+    private String fuel, fuelUnit, trip, tripName, drive;
     private ValueAnimator anim;
 
     GaugeView(Context c, Look look, boolean bare, String style) {
@@ -57,8 +57,20 @@ final class GaugeView extends View {
     /** Average use in km/l, and a distance with its name. Below zero or null hides one. */
     void setCar(float average, String distance, String name) {
         fuel = average < 0 ? null : String.format(Locale.US, "%.1f", average);
+        fuelUnit = null;
+        lowBattery = false;
         trip = distance;
         tripName = name;
+        invalidate();
+    }
+
+    /** EV battery percentage (0..100) and estimated remaining range in km. */
+    void setEv(int batteryPct, float rangeKm) {
+        fuel = batteryPct < 0 ? null : batteryPct + "%";
+        fuelUnit = batteryPct >= 0 && batteryPct <= 20 ? Lang.t("แบตต่ำ!", "Low!") : Lang.t("แบต", "Battery");
+        lowBattery = batteryPct >= 0 && batteryPct <= 20;
+        trip = rangeKm < 0 ? null : String.format(Locale.US, "%.0f", rangeKm);
+        tripName = Lang.t("วิ่งได้", "Range") + Lang.t(" กม.", " km");
         invalidate();
     }
 
@@ -111,7 +123,7 @@ final class GaugeView extends View {
         fuel = f;
         trip = t;
         boolean two = f != null && t != null;
-        if (f != null) figure(c, two ? -52 : 0, f, Lang.t("กม./ล.", "km/L"), 31, 19, 86);
+        if (f != null) figure(c, two ? -52 : 0, f, fuelUnit != null ? fuelUnit : Lang.t("กม./ล.", "km/L"), 31, 19, 86);
         if (t != null) figure(c, two ? 44 : 0, t, tripName, 31, 19, 86);
     }
 
@@ -269,7 +281,7 @@ final class GaugeView extends View {
             return;
         }
         p.setColor(look.ink);
-        String one = fuel == null ? "" : fuel + " " + Lang.t("กม./ล.", "km/L"), two = trip == null ? "" : tripName.replace(Lang.t(" กม.", " km"), "") + " " + trip + Lang.t(" กม.", " km");
+        String one = fuel == null ? "" : fuel + " " + (fuelUnit != null ? fuelUnit : Lang.t("กม./ล.", "km/L")), two = trip == null ? "" : tripName.replace(Lang.t(" กม.", " km"), "") + " " + trip + Lang.t(" กม.", " km");
         float wide = p.measureText(one) + p.measureText(two) + 14 * u;
         if (wide > right - left) p.setTextSize(p.getTextSize() * (right - left) / wide); // A narrow card with a long distance.
         p.setTextAlign(Paint.Align.LEFT);
@@ -288,7 +300,7 @@ final class GaugeView extends View {
         p.setColor(over ? look.warn : look.ink);
         c.drawText(speed < 0 ? "--" : String.valueOf(speed), 0, 34, p);
         boolean both = fuel != null && trip != null;
-        if (fuel != null) figure(c, both ? -42 : 0, fuel, Lang.t("กม./ล.", "km/L"));
+        if (fuel != null) figure(c, both ? -42 : 0, fuel, fuelUnit != null ? fuelUnit : Lang.t("กม./ล.", "km/L"));
         if (trip != null) figure(c, both ? 27 : 0, trip, tripName);
     }
 
@@ -313,7 +325,7 @@ final class GaugeView extends View {
         c.drawText(unit, x + sw + n * .1f, base, p);
         p.clearShadowLayer();
         if (!info) return;
-        String line = (fuel == null ? "" : fuel + " " + Lang.t("กม./ล.", "km/L")) + (fuel != null && trip != null ? "     " : "") + (trip == null ? "" : tripName.replace(Lang.t(" กม.", " km"), "") + " " + trip + Lang.t(" กม.", " km"));
+        String line = (fuel == null ? "" : fuel + " " + (fuelUnit != null ? fuelUnit : Lang.t("กม./ล.", "km/L"))) + (fuel != null && trip != null ? "     " : "") + (trip == null ? "" : tripName.replace(Lang.t(" กม.", " km"), "") + " " + trip + Lang.t(" กม.", " km"));
         if (drive != null) line = drive + (line.isEmpty() ? "" : "     " + line);
         p.setTypeface(Look.face(getContext(), false));
         p.setTextAlign(Paint.Align.CENTER);
