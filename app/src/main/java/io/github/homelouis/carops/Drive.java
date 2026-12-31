@@ -68,7 +68,8 @@ final class Drive implements LocationListener {
         float ms = now.hasSpeed() ? now.getSpeed() : speedFrom(now);
         int kmh = Math.round(ms * 3.6f);
         speed = kmh < 3 ? 0 : kmh;
-        bearing = now.hasBearing() && ms > 1.5f ? now.getBearing() : Float.NaN;
+        float rawBearing = now.hasBearing() ? now.getBearing() : (last != null && last.distanceTo(now) > 3 ? (last.bearingTo(now) + 360f) % 360f : Float.NaN);
+        bearing = ms > 1.5f ? rawBearing : Float.NaN;
         if (!Float.isNaN(bearing)) {
             facing = bearing;
             faced = now;

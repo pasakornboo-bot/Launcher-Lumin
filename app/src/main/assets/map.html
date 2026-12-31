@@ -139,6 +139,7 @@
 
 <div class="ctrl-l">
   <button id="bLayer" class="btn pill" title="Layer">จราจร</button>
+  <button id="bHeading" class="btn pill active" title="Orientation">🧭 ตามรถ</button>
 </div>
 <div class="ctrl">
   <button id="bFollow" class="btn active" title="Center">◎</button>
@@ -162,15 +163,18 @@
   const bCloseRoute = document.getElementById('bCloseRoute');
   const bNavGo = document.getElementById('bNavGo');
   const bLayer = document.getElementById('bLayer');
+  const bHeading = document.getElementById('bHeading');
   const bFollow = document.getElementById('bFollow');
   const bIn = document.getElementById('bIn');
   const bOut = document.getElementById('bOut');
 
   let W = 1, H = 1, dpr = window.devicePixelRatio || 1;
-  let lat = 13.7563, lon = 100.5018, zoom = 15.5;
+  const DEFAULT_ZOOM = 17.0;
+  let lat = 13.7563, lon = 100.5018, zoom = DEFAULT_ZOOM;
   let targetLat = lat, targetLon = lon, targetZoom = zoom;
   let gpsLat = null, gpsLon = null, heading = 0, hasHeading = false;
-  let follow = true, dark = true, lang = 'th';
+  let follow = true, headingUp = true, dark = true, lang = 'th';
+  let mapAngle = 0, curPivotY = 0;
   // Layers: 0 = road+traffic, 1 = road, 2 = satellite hybrid
   let layer = 0;
   let dest = null; // { lat, lon, name, distM, durS, coords: [[lon,lat],...] }
@@ -212,12 +216,15 @@
     document.body.className = dark ? '' : 'light';
     bFollow.className = 'btn' + (follow ? ' active' : '');
     bLayer.className = 'btn pill' + (layer === 2 ? ' active' : '');
+    bHeading.className = 'btn pill' + (headingUp ? ' active' : '');
     if (lang === 'th') {
       bLayer.textContent = layer === 0 ? 'จราจร' : layer === 1 ? 'แผนที่' : 'ดาวเทียม';
+      bHeading.textContent = headingUp ? '🧭 ตามรถ' : 'N เหนือ';
       qInput.placeholder = 'ค้นหาสถานที่ / นำทาง';
       bNavGo.textContent = '▶ นำทาง Google Maps';
     } else {
       bLayer.textContent = layer === 0 ? 'Traffic' : layer === 1 ? 'Map' : 'Satellite';
+      bHeading.textContent = headingUp ? '🧭 Head up' : 'N North';
       qInput.placeholder = 'Search place / Navigate';
       bNavGo.textContent = '▶ Navigate in Maps';
     }
@@ -276,12 +283,29 @@
     return t;
   }
 
+  function angleDiff(target, cur) {
+    return ((target - cur) % 360 + 540) % 360 - 180;
+  }
+
+  function worldToScreen(wx, wy, cx, cy, pivotX, pivotY, rad) {
+    const dx = wx - cx, dy = wy - cy;
+    const c = Math.cos(-rad), s = Math.sin(-rad);
+    return [pivotX + dx * c - dy * s, pivotY + dx * s + dy * c];
+  }
+
   function draw() {
-    const moving = Math.abs(targetLat - lat) > 1e-6 || Math.abs(targetLon - lon) > 1e-6 || Math.abs(targetZoom - zoom) > 0.002;
+    const targetAngle = (headingUp && hasHeading && follow) ? heading : 0;
+    const targetPivotY = (headingUp && follow && !dest) ? H * 0.62 : H * 0.5;
+    if (curPivotY === 0) curPivotY = targetPivotY;
+    const dAng = angleDiff(targetAngle, mapAngle);
+    const moving = Math.abs(targetLat - lat) > 1e-6 || Math.abs(targetLon - lon) > 1e-6
+      || Math.abs(targetZoom - zoom) > 0.002 || Math.abs(dAng) > 0.15 || Math.abs(targetPivotY - curPivotY) > 0.5;
     if (moving) {
       lat += (targetLat - lat) * 0.22;
       lon += (targetLon - lon) * 0.22;
       zoom += (targetZoom - zoom) * 0.25;
+      mapAngle = (mapAngle + dAng * 0.18 + 360) % 360;
+      curPivotY += (targetPivotY - curPivotY) * 0.18;
       dirty = true;
     }
     if (!dirty) return;
@@ -297,15 +321,20 @@
     const tilePx = 256 * scale;
     const cx = lonToX(lon, tz) * scale;
     const cy = latToY(lat, tz) * scale;
-    const ox = W / 2 - cx;
-    const oy = H / 2 - cy;
+    const pivotX = W / 2, pivotY = curPivotY;
+    const rad = mapAngle * Math.PI / 180;
     const maxT = 1 << tz;
 
-    const minX = Math.floor(-ox / tilePx) - 1;
-    const maxX = Math.floor((W - ox) / tilePx) + 1;
-    const minY = Math.max(0, Math.floor(-oy / tilePx) - 1);
-    const maxY = Math.min(maxT - 1, Math.floor((H - oy) / tilePx) + 1);
+    // Cover full rotated viewport without blank corners
+    const span = Math.hypot(W, H) * 0.72;
+    const minX = Math.floor((cx - span) / tilePx) - 1;
+    const maxX = Math.floor((cx + span) / tilePx) + 1;
+    const minY = Math.max(0, Math.floor((cy - span) / tilePx) - 1);
+    const maxY = Math.min(maxT - 1, Math.floor((cy + span) / tilePx) + 1);
 
+    ctx.save();
+    ctx.translate(pivotX, pivotY);
+    if (Math.abs(rad) > 1e-4) ctx.rotate(-rad);
     ctx.save();
     if (dark && layer !== 2) {
       ctx.filter = 'invert(92%) hue-rotate(180deg) brightness(94%) contrast(92%) saturate(90%)';
@@ -313,8 +342,8 @@
     for (let ty = minY; ty <= maxY; ty++) {
       for (let tx = minX; tx <= maxX; tx++) {
         const wx = ((tx % maxT) + maxT) % maxT;
-        const dx = Math.floor(ox + tx * tilePx);
-        const dy = Math.floor(oy + ty * tilePx);
+        const dx = Math.floor(tx * tilePx - cx);
+        const dy = Math.floor(ty * tilePx - cy);
         const dw = Math.ceil(tilePx) + 1;
         const t = getTile(layer, tz, wx, ty);
         if (t.ok) {
@@ -332,15 +361,15 @@
     }
     ctx.restore();
 
-    // Draw driving route polyline if destination selected
+    // Draw driving route polyline in rotated map space
     if (dest && dest.coords && dest.coords.length > 1) {
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
       for (let i = 0; i < dest.coords.length; i++) {
-        const px = ox + lonToX(dest.coords[i][0], tz) * scale;
-        const py = oy + latToY(dest.coords[i][1], tz) * scale;
+        const px = lonToX(dest.coords[i][0], tz) * scale - cx;
+        const py = latToY(dest.coords[i][1], tz) * scale - cy;
         if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       }
       ctx.strokeStyle = 'rgba(10, 58, 128, 0.85)';
@@ -351,11 +380,12 @@
       ctx.stroke();
       ctx.restore();
     }
+    ctx.restore();
 
-    // Draw destination pin
+    // Draw destination pin upright on screen
     if (dest) {
-      const dx = ox + lonToX(dest.lon, tz) * scale;
-      const dy = oy + latToY(dest.lat, tz) * scale;
+      const pt = worldToScreen(lonToX(dest.lon, tz) * scale, latToY(dest.lat, tz) * scale, cx, cy, pivotX, pivotY, rad);
+      const dx = pt[0], dy = pt[1];
       if (dx > -40 && dx < W + 40 && dy > -50 && dy < H + 40) {
         ctx.save();
         ctx.translate(dx, dy);
@@ -379,23 +409,23 @@
       }
     }
 
-    // Draw GPS car marker
+    // Draw GPS car marker oriented relative to map rotation (points UP when Heading-Up is active)
     if (gpsLat !== null && gpsLon !== null) {
-      const gx = ox + lonToX(gpsLon, tz) * scale;
-      const gy = oy + latToY(gpsLat, tz) * scale;
+      const gp = worldToScreen(lonToX(gpsLon, tz) * scale, latToY(gpsLat, tz) * scale, cx, cy, pivotX, pivotY, rad);
+      const gx = gp[0], gy = gp[1];
       if (gx > -60 && gx < W + 60 && gy > -60 && gy < H + 60) {
         ctx.save();
         ctx.translate(gx, gy);
         if (hasHeading) {
           ctx.save();
-          ctx.rotate(heading * Math.PI / 180);
-          const grad = ctx.createRadialGradient(0, 0, 6, 0, 0, 44);
-          grad.addColorStop(0, 'rgba(29, 140, 248, 0.45)');
+          ctx.rotate((heading - mapAngle) * Math.PI / 180);
+          const grad = ctx.createRadialGradient(0, 0, 6, 0, 0, 48);
+          grad.addColorStop(0, 'rgba(29, 140, 248, 0.50)');
           grad.addColorStop(1, 'rgba(29, 140, 248, 0)');
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.moveTo(0, 0);
-          ctx.arc(0, 0, 44, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
+          ctx.arc(0, 0, 48, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
           ctx.closePath();
           ctx.fill();
 
@@ -405,10 +435,10 @@
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 3;
           ctx.beginPath();
-          ctx.moveTo(0, -16);
-          ctx.lineTo(12, 12);
+          ctx.moveTo(0, -17);
+          ctx.lineTo(13, 12);
           ctx.lineTo(0, 6);
-          ctx.lineTo(-12, 12);
+          ctx.lineTo(-13, 12);
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
@@ -621,7 +651,7 @@
     showRouteCard();
     follow = true;
     if (gpsLat !== null && gpsLon !== null) {
-      targetLat = gpsLat; targetLon = gpsLon; targetZoom = 15.5;
+      targetLat = gpsLat; targetLon = gpsLon; targetZoom = DEFAULT_ZOOM;
     }
     updateUI();
     dirty = true;
@@ -665,8 +695,12 @@
         follow = false;
         updateUI();
       }
-      const x = lonToX(lon, zoom) - dx;
-      const y = latToY(lat, zoom) - dy;
+      const rad = mapAngle * Math.PI / 180;
+      const c = Math.cos(rad), s = Math.sin(rad);
+      const wdx = dx * c - dy * s;
+      const wdy = dx * s + dy * c;
+      const x = lonToX(lon, zoom) - wdx;
+      const y = latToY(lat, zoom) - wdy;
       lon = targetLon = xToLon(x, zoom);
       lat = targetLat = Math.max(-85, Math.min(85, yToLat(y, zoom)));
       dirty = true;
@@ -696,13 +730,18 @@
     if (gpsLat !== null && gpsLon !== null) {
       targetLat = gpsLat;
       targetLon = gpsLon;
-      if (targetZoom < 14) targetZoom = 15.5;
+      if (targetZoom < 15.5) targetZoom = DEFAULT_ZOOM;
     }
     updateUI();
     dirty = true;
   });
   bLayer.addEventListener('click', function() {
     layer = (layer + 1) % 3;
+    updateUI();
+    dirty = true;
+  });
+  bHeading.addEventListener('click', function() {
+    headingUp = !headingUp;
     updateUI();
     dirty = true;
   });

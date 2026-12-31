@@ -50,10 +50,7 @@ import android.view.ViewOutlineProvider;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -86,16 +83,15 @@ public class MainActivity extends Activity {
     private static final long SKIP_MS = 24 * 3_600_000L;
     private static final int PICK_PHOTO = 1, ASK_LOCATION = 2, ASK_BLUETOOTH = 3, ASK_HOME = 4, SLOTS = 6;
     private static final int MAP_SLOT = SLOTS, MUSIC_SLOT = SLOTS + 1; // Chosen on the same page as the app bar.
-    private static final int MIN_SHARE = 30; // Percent. Narrower than this, map apps hide their buttons.
     private static final int DRIVE_MS = 45_000;
     private static final long PICK_MS = 10_000;
     private static final int OBD_ROW = 38;
-    private static final int HOME = 0, APPS = 1, SETTINGS = 2, CARE = 3, SPLIT = 4, HELP = 5, OBD = 6, OBD_CAR = 7, DIAG = 8, CAN = 9;
+    private static final int HOME = 0, APPS = 1, SETTINGS = 2, CARE = 3, HELP = 5, OBD = 6, OBD_CAR = 7, DIAG = 8, CAN = 9;
     private static final int FULL = 1;
     private static final int FREEFORM = 5; // Android's windowing mode for apps in a window.
     /** Android 11, as on the Q11, does not shrink a full-screen app that is opened again with a smaller size. */
     private static final boolean OLD_WINDOWS = Build.VERSION.SDK_INT <= 30;
-    private static final String OWN_SETTINGS = "@settings", CAR_SETTINGS = "@car", SPLIT_APPS = "@split", AUTO = "";
+    private static final String OWN_SETTINGS = "@settings", CAR_SETTINGS = "@car", AUTO = "";
     private final String[][] sections = {{"theme", Lang.t("ธีม", "Theme")}, {"road", Lang.t("รถและถนน", "Car and road")}, {"bg", Lang.t("พื้นหลัง", "Background")}, {"look", Lang.t("หน้าตา", "Look")},
             {"apps", Lang.t("เลือกแอป", "Choose apps")}, {"care", Lang.t("ขับขี่และดูแลรถ", "Driving and care")}, {"map", Lang.t("แผนที่และอากาศ", "Map and weather")}, {"sys", Lang.t("ระบบ", "System")}};
     private final String[][] scenes = {{"road", Lang.t("ถนน", "Road")}, {"sky", Lang.t("ท้องฟ้า", "Sky")}, {"terrain", Lang.t("ภูมิประเทศ", "Terrain")}, {"bars", Lang.t("คลื่นเสียง", "Sound bars")},
@@ -195,11 +191,9 @@ public class MainActivity extends Activity {
     // The real maps app, shown as a window over the map card.
     private View mapWell;
     private final Rect mapAt = new Rect();
-    // Persistent embedded YouTube and Map WebViews so rebuilds do not reload video or map tiles.
-    private WebView ytWeb, mapWeb;
+    // Persistent embedded Map WebView so rebuilds do not reload map tiles.
+    private WebView mapWeb;
     private boolean mapWebReady;
-    private View ytFullView;
-    private WebChromeClient.CustomViewCallback ytFullCallback;
     private long lastSavedLocAt;
     private boolean started, mapShown, mapFails;
     private boolean mapOut; // A map window was opened and not covered since. mapShown can be false while it is still there.
@@ -211,14 +205,6 @@ public class MainActivity extends Activity {
     private int placing, probes; // Counters: leaving the page raises placing, which stops a map on its way.
     private long mapDockedAt, touchedAt, resizedAt;
     private int mapReturns;
-    private String splitShown = "";
-
-    // Two apps side by side, as windows over these views. Index 0 is the main app, which gets the larger part.
-    private final View[] wells = new View[2];
-    private final Rect[] wellsAt = {new Rect(), new Rect()};
-    private int picking = -1; // Which of the two is being chosen.
-    private TextView splitSpeed;
-    private boolean videoTold, dragging; // dragging: the line between the two apps is being moved.
     private boolean leaving; // giveBack() is at work. Home stops it.
     private String openedApp; // Opened in full, to learn its task number when we are back.
     private int openedAfter, openedProbe;
@@ -393,7 +379,7 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController ic = getWindow().getInsetsController();
             if (ic != null) {
-                ic.hide(ytFullView != null ? WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars() : WindowInsets.Type.statusBars());
+                ic.hide(WindowInsets.Type.statusBars());
                 ic.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 int light = dark ? 0 : WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                 ic.setSystemBarsAppearance(light, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
@@ -403,7 +389,6 @@ public class MainActivity extends Activity {
                     | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                     | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
-            if (ytFullView != null) flags |= View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
             if (!dark) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             getWindow().getDecorView().setSystemUiVisibility(flags);
         }
@@ -423,7 +408,7 @@ public class MainActivity extends Activity {
     /** Some units put the map window away as soon as it opens. Trying again and again would only make the card flash. */
     private void mapWentAway() {
         mapReturns++;
-        if (page == SPLIT || prefs.getBoolean("mapStays", false)) { if (mapReturns >= 4) stopDocking(); return; }
+        if (prefs.getBoolean("mapStays", false)) { if (mapReturns >= 4) stopDocking(); return; }
         if (mapReturns < 4) return;
         prefs.edit().putLong("mapGone", installedAt()).apply();
         stopDocking();
@@ -452,7 +437,6 @@ public class MainActivity extends Activity {
         // to shrink it, so stop trying, or Home could never be reached.
         if (mapDockedAt != 0 && SystemClock.uptimeMillis() - mapDockedAt < 3000) {
             if (OLD_WINDOWS && page == HOME && lastProbe > 0) huntMap();
-            else if (OLD_WINDOWS && page == SPLIT) handler.postDelayed(() -> { if (!started) stopDocking(); }, 1500); // shrinkMap() may still fix it.
             else stopDocking();
         }
         mapDockedAt = 0;
@@ -477,9 +461,6 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        exitYtFullscreen();
-        destroyWeb(ytWeb);
-        ytWeb = null;
         destroyWeb(mapWeb);
         mapWeb = null;
         mapWebReady = false;
@@ -509,7 +490,6 @@ public class MainActivity extends Activity {
     /** The Home button was pressed while we were already open. */
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (ytFullView != null) exitYtFullscreen();
         if (intent.getBooleanExtra("stay", false)) return; // Sent by coverMap().
         if (mapShown && !prefs.getBoolean("mapStays", false) && SystemClock.uptimeMillis() - mapDockedAt < 2500) mapWentAway(); // Once may be the driver, but not that fast every time.
         mapShown = false; // Home now lies on top of the map window.
@@ -524,10 +504,8 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (ytFullView != null) exitYtFullscreen();
-        else if (openUpdate) { openUpdate = false; build(); }
+        if (openUpdate) { openUpdate = false; build(); }
         else if (guide != null) backGuide();
-        else if (page == SPLIT && picking >= 0 && splitApp(0) != null && splitApp(1) != null) pickFor(-1);
         else if (page == SETTINGS && section.equals("paint")) { section = "road"; build(); }
         else if (page == OBD || page == DIAG || page == CAN) go(SETTINGS);
         else if (page == OBD_CAR && pickModel != null) { pickModel = null; build(); }
@@ -551,8 +529,7 @@ public class MainActivity extends Activity {
     private void go(int to) {
         boolean same = page == to && !quick && !openUpdate;
         openUpdate = false;
-        if (to != HOME || page == SPLIT) coverMap();
-        if (page == SPLIT && to != SPLIT) mapFails = mapGone(); // That was about the two apps, not the map card.
+        if (to != HOME) coverMap();
         if (page == OBD && to != OBD) obd.endSearch();
         page = to;
         quick = false;
@@ -601,7 +578,6 @@ public class MainActivity extends Activity {
         look = new Look(home ? Look.unit(w, h) : (guide != null || page == DIAG || page == CAN) && !updateShown && Look.tall(w, h) ? w / 880f : Math.min(w / 1250f, h / 696f), wasDark || home && darkPicture(bg), home, prefs.getInt("glass", 4));
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(look.dark ? 0xFF17191C : 0xFFFBFCFD)); // Shows behind the top bar.
         applyFullscreen();
-        detach(ytWeb);
         detach(mapWeb);
         root.removeAllViews();
         clock = date = song = artist = volume = heading = wxTemp = wxText = wxRange = wxDust = null;
@@ -615,8 +591,6 @@ public class MainActivity extends Activity {
         obdRow = null;
         obdCells.clear();
         mapWell = null;
-        wells[0] = wells[1] = null;
-        splitSpeed = null;
         scroller = null;
         guideBody = null;
         diagRows.clear();
@@ -635,9 +609,6 @@ public class MainActivity extends Activity {
             root.addView(theme.id.equals("now") && !Look.tall(w, h) ? home() : home(theme), new FrameLayout.LayoutParams(-1, -1));
             if (quick) root.addView(quickPanel());
             dockMapSoon();
-        } else if (page == SPLIT && picking < 0) {
-            root.addView(splitPage(), new FrameLayout.LayoutParams(-1, -1));
-            dockMapSoon();
         } else {
             LinearLayout sheet = box(true);
             sheet.setClickable(true);
@@ -645,7 +616,6 @@ public class MainActivity extends Activity {
             backdrop.applyGlass(sheet, 0, look.sheet);
             if (page == APPS) appsPage(sheet);
             else if (page == SETTINGS) settingsPage(sheet);
-            else if (page == SPLIT) splitPicker(sheet);
             else if (page == HELP) helpPage(sheet);
             else if (page == OBD) obdPage(sheet);
             else if (page == DIAG) diagPage(sheet);
@@ -910,8 +880,8 @@ public class MainActivity extends Activity {
                     : placeShut ? Lang.t("จอไม่ถามซ้ำแล้ว กดเปิดหน้าของ CarOps เลือก สิทธิ์ > ตำแหน่ง > อนุญาต", "The unit does not ask again. On the page of CarOps choose Permissions > Location > Allow")
                     : Lang.t("ใช้แสดงความเร็ว เข็มทิศ อากาศ และค่าฝุ่นตรงที่รถอยู่", "For the speed, compass, weather and dust where your car is");
             case "map": return Lang.t("แอปนี้จะอยู่ในการ์ดแผนที่บนหน้าหลัก", "It goes in the map card on the home screen");
-            case "window": return guideDoneAt != 0 && !windowsAllowed() ? Lang.t("เปิดแล้ว แผนที่จะขึ้นหลังรีสตาร์ทจอ ตั้งค่าข้ออื่นต่อก่อนได้", "Turned on. The map shows after you restart the unit. You can finish the other steps first")
-                    : Lang.t("ต้องเปิดโหมดหน้าต่างของจอก่อน ทำครั้งเดียว ใช้แบ่งจอได้ด้วย", "The unit needs window mode for this. You do it once, and split screen works too");
+            case "window": return guideDoneAt != 0 && !windowsAllowed() ? Lang.t("เปิดแล้ว ตั้งค่าข้ออื่นต่อก่อนได้", "Turned on. You can finish the other steps first")
+                    : Lang.t("ต้องเปิดโหมดหน้าต่างของจอก่อน ทำครั้งเดียว (หรือใช้แผนที่ในกรอบที่ไม่ต้องเปิดก็ได้)", "The unit needs window mode for native map windows. Or use Embedded map mode instead");
             case "music": return Lang.t("ปุ่มเพลงบนหน้าหลักจะคุมแอปนี้ เลือกอัตโนมัติถ้าใช้หลายแอป", "The music buttons control this app. Choose Auto if you use several");
             case "access": return guideDoneAt != 0 ? Lang.t("เห็นชื่อเพลงและเปลี่ยนเพลงจากหน้าหลักได้แล้ว", "You can see and change songs on the home screen")
                     : Build.VERSION.SDK_INT >= 33 ? Lang.t("เพื่อเห็นชื่อเพลงและเปลี่ยนเพลงจากหน้าหลัก CarOps ไม่อ่านข้อความแจ้งเตือน", "To see and change songs on the home screen. CarOps never reads your notifications")
@@ -1455,9 +1425,7 @@ public class MainActivity extends Activity {
         gap(right, 20);
 
         LinearLayout mid = box(false);
-        mid.addView(gaugeCard(396, false), size(420, -1, 0));
-        gap(mid, 20);
-        mid.addView(holdMusic(youtubeLeft() ? youtubeCard(404, 396) : musicCard(404, 396), 404, 396), size(0, -1, 1));
+        mid.addView(gaugeCard(396, false), size(0, -1, 1));
         right.addView(mid, size(-1, 0, 396 - grow * .8f));
         gap(right, 20);
         right.addView(dock(1, false, 844 + spare * .4f), size(-1, 0, 100 + grow));
@@ -1493,6 +1461,7 @@ public class MainActivity extends Activity {
         enter = false;
         int n = 0;
         for (Theme.Box b : boxes) {
+            if (b.part.equals("music")) continue;
             if (b.part.equals("weather") && !prefs.getBoolean("wx", true)) continue;
             // A larger bar grows upwards, and what lies above it gives way. A map beside the bar keeps its height.
             boolean bar = b.part.equals("dock"), above = !bar && b.y + b.h <= barTop;
@@ -1500,7 +1469,7 @@ public class MainActivity extends Activity {
             boolean stage = above && b.bare && b.part.equals("music") && b.h > 150; // It lies under the sound wave of the background, which stays where it is.
             if (stage) h = (b.h - Math.max(0, grow - 16)) * ky;
             View v = b.part.equals("map") ? mapCard(h) : b.part.equals("gauge") ? gaugeCard(h, b.bare) : b.part.equals("clock") ? clockCard(w, h, b.bare, weather)
-                    : b.part.equals("weather") ? weatherCard(w) : b.part.equals("music") ? holdMusic(youtubeLeft() && h >= 180 ? youtubeCard(w, h) : b.bare ? h > 150 ? musicStage() : musicLine() : musicCard(w, h), w, h) : dock(b.h > 160 ? 2 : 1, b.bare, w);
+                    : b.part.equals("weather") ? weatherCard(w) : b.part.equals("music") ? holdMusic(b.bare ? h > 150 ? musicStage() : musicLine() : musicCard(w, h), w, h) : dock(b.h > 160 ? 2 : 1, b.bare, w);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(px(w), px(h));
             lp.leftMargin = px(b.x(!left(), tall ? 800 : 1250) * kx);
             lp.topMargin = px((bar ? b.y - grow : stage ? b.y : b.y * give) * ky);
@@ -1541,8 +1510,6 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    private boolean youtubeLeft() { return prefs.getString("leftMode", "youtube").equals("youtube"); }
-
     private String mapMode() { return prefs.getString("mapMode", "web"); }
 
     private static void detach(View v) {
@@ -1555,95 +1522,6 @@ public class MainActivity extends Activity {
         w.stopLoading();
         w.loadUrl("about:blank");
         w.destroy();
-    }
-
-    private WebView ensureYtWeb() {
-        if (ytWeb != null) return ytWeb;
-        WebView w = new WebView(this);
-        w.setBackgroundColor(0xFF0F0F0F);
-        w.setFocusable(true);
-        w.setFocusableInTouchMode(true);
-        WebSettings s = w.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        s.setUseWideViewPort(true);
-        s.setLoadWithOverviewMode(true);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        String ua = s.getUserAgentString();
-        if (ua != null) s.setUserAgentString(ua.replace("; wv", ""));
-        CookieManager cm = CookieManager.getInstance();
-        cm.setAcceptCookie(true);
-        cm.setAcceptThirdPartyCookies(w, true);
-        w.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
-                String scheme = req.getUrl() == null ? "" : req.getUrl().getScheme();
-                return !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme));
-            }
-        });
-        w.setWebChromeClient(new WebChromeClient() {
-            @Override public void onShowCustomView(View view, CustomViewCallback callback) {
-                exitYtFullscreen();
-                ytFullView = view;
-                ytFullCallback = callback;
-                view.setBackgroundColor(0xFF000000);
-                stage.addView(view, new FrameLayout.LayoutParams(-1, -1));
-                applyFullscreen();
-            }
-            @Override public void onHideCustomView() { exitYtFullscreen(); }
-        });
-        w.loadUrl("https://m.youtube.com");
-        return ytWeb = w;
-    }
-
-    private void exitYtFullscreen() {
-        if (ytFullView == null) return;
-        stage.removeView(ytFullView);
-        ytFullView = null;
-        WebChromeClient.CustomViewCallback cb = ytFullCallback;
-        ytFullCallback = null;
-        if (cb != null) cb.onCustomViewHidden();
-        applyFullscreen();
-    }
-
-    private void openYoutubeApp() {
-        for (App a : apps) {
-            String id = (a.component.getPackageName() + " " + a.label).toLowerCase(Locale.ROOT);
-            if (a.line == R.drawable.ic_youtube || id.contains("youtube") && !id.contains("music")) { launch(a.component); return; }
-        }
-        say(Lang.t("ไม่พบแอป YouTube ในเครื่อง", "YouTube app not found"));
-    }
-
-    private View youtubeCard(float w, float h) {
-        LinearLayout card = box(true);
-        card.setBackground(round(0xFF0F0F0F, 30));
-        card.setClipToOutline(true);
-        LinearLayout bar = box(false);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xFF181818);
-        bar.setPadding(px(10), px(4), px(10), px(4));
-        bar.addView(ytBtn("←", Lang.t("ย้อนกลับ", "Back"), 0x24FFFFFF, 0xFFFFFFFF, v -> { if (ytWeb != null && ytWeb.canGoBack()) ytWeb.goBack(); }), size(44, 34, 0));
-        gap(bar, 6);
-        bar.addView(ytBtn("⌂", Lang.t("หน้าแรก YouTube", "YouTube Home"), 0x24FFFFFF, 0xFFFFFFFF, v -> { if (ytWeb != null) ytWeb.loadUrl("https://m.youtube.com"); }), size(44, 34, 0));
-        bar.addView(new Space(this), size(0, 1, 1));
-        bar.addView(ytBtn("♫ " + Lang.t("เพลง", "Music"), Lang.t("สลับเป็นปุ่มควบคุมเพลง", "Switch to music controls"), 0x24FFFFFF, 0xFFFFFFFF, v -> set("leftMode", "music")), size(-2, 34, 0));
-        gap(bar, 6);
-        bar.addView(ytBtn("↗", Lang.t("เปิดแอป YouTube เต็มจอ", "Open YouTube app"), 0xCCFF0033, 0xFFFFFFFF, v -> openYoutubeApp()), size(44, 34, 0));
-        card.addView(bar, size(-1, 44, 0));
-        WebView web = ensureYtWeb();
-        detach(web);
-        card.addView(web, size(-1, 0, 1));
-        return card;
-    }
-
-    private TextView ytBtn(String label, String desc, int bg, int fg, View.OnClickListener l) {
-        TextView t = text(label, 17, fg, true);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(px(10), 0, px(10), 0);
-        t.setContentDescription(desc);
-        press(t, bg, 17, l);
-        return t;
     }
 
     private final class MapBridge {
@@ -1737,9 +1615,6 @@ public class MainActivity extends Activity {
         mapFails = false;
         mapReturns = hunts = 0;
         notMaps.clear();
-        exitYtFullscreen();
-        destroyWeb(ytWeb);
-        ytWeb = null;
         destroyWeb(mapWeb);
         mapWeb = null;
         mapWebReady = false;
@@ -2085,10 +1960,6 @@ public class MainActivity extends Activity {
             in.addView(volumeRow(), size(-1, -2, 0));
         }
         card.addView(in, new FrameLayout.LayoutParams(-1, -1));
-        TextView toYt = ytBtn("▶ YouTube", Lang.t("สลับเป็นจอ YouTube", "Switch to YouTube"), 0xB30F0F0F, 0xFFFFFFFF, v -> set("leftMode", "youtube"));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, px(36), Gravity.TOP | Gravity.END);
-        lp.setMargins(px(12), px(12), px(12), px(12));
-        card.addView(toYt, lp);
         return card;
     }
 
@@ -2247,10 +2118,8 @@ public class MainActivity extends Activity {
         p.addView(sliderRow(Lang.t("ความทึบกระจก", "Glass opacity"), glassSlider()), size(-1, 56, 0));
         gap(p, 16);
         LinearLayout two = box(false);
-        two.addView(pill(Lang.t("แบ่งจอ", "Split screen"), look.soft, look.ink, v -> openSplit()), size(0, -1, 1));
-        gap(two, 10);
         two.addView(pill(Lang.t("รีเซ็ตแอป", "Restart"), look.soft, look.ink, v -> restartLauncher()), size(0, -1, 1));
-        gap(two, 10);
+        gap(two, 12);
         two.addView(pill(Lang.t("ตั้งค่ารถ", "Car settings"), look.soft, look.ink, v -> openCarSettings()), size(0, -1, 1));
         p.addView(two, size(-1, 60, 0));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(px(500), -2, (left() ? Gravity.START : Gravity.END) | Gravity.BOTTOM);
@@ -2261,267 +2130,8 @@ public class MainActivity extends Activity {
     }
 
     private void appsPage(LinearLayout sheet) {
-        LinearLayout h = header(sheet, Lang.t("แอปทั้งหมด", "All apps"));
-        TextView split = text(Lang.t("แบ่งจอ", "Split screen"), 22, look.ink, false);
-        split.setGravity(Gravity.CENTER);
-        backdrop.applyGlass(split, 34, 0);
-        split.setOnClickListener(v -> openSplit());
-        LinearLayout.LayoutParams lp = size(180, 68, 0);
-        lp.rightMargin = px(12);
-        h.addView(split, 1, lp);
+        header(sheet, Lang.t("แอปทั้งหมด", "All apps"));
         sheet.addView(appGrid(6 - menuSize(), apps, a -> launch(a.component), null), size(-1, 0, 1));
-    }
-
-    // ---- Two apps side by side ----
-
-    private void openSplit() {
-        if (!windowsAllowed()) { help(false); return; }
-        if (page != SPLIT) mapFails = false;
-        picking = splitApp(0) == null ? 0 : splitApp(1) == null ? 1 : -1;
-        go(SPLIT);
-    }
-
-    /** The map and YouTube (or a music player) until the driver chooses. Null when there is none. */
-    private App splitApp(int n) {
-        App a = find(prefs.getString(n == 0 ? "splitA" : "splitB", ""));
-        if (a != null) return a;
-        if (n == 0) return mapApp();
-        App main = splitApp(0);
-        for (App x : apps) {
-            if (x == main) continue;
-            String id = (x.component.getPackageName() + " " + x.label).toLowerCase(Locale.ROOT);
-            if (x.line == R.drawable.ic_youtube || (id.contains("youtube") && !id.contains("music"))) return x;
-        }
-        App music = find(musicId());
-        if (music != null && music != main) return music;
-        for (App x : apps) if (x.line == R.drawable.ic_music && x != main) return x;
-        return null;
-    }
-
-    /** The main app (map) starts on the right with YouTube on the left, unless swapped. */
-    private boolean mainLeft() { return prefs.getBoolean("splitSwap", false); }
-
-    private String pair(App a, App b) { return a.component.flattenToString() + "|" + b.component.flattenToString() + "|" + prefs.getInt("splitShare", 60); }
-
-    private List<String> pairs() {
-        List<String> list = new ArrayList<>();
-        for (String p : prefs.getString("splitPairs", "").split("\n")) {
-            String[] s = p.split("\\|");
-            if (s.length == 3 && find(s[0]) != null && find(s[1]) != null) list.add(p);
-        }
-        return list;
-    }
-
-    private void pickFor(int n) {
-        picking = n;
-        if (n >= 0) coverMap();
-        build();
-    }
-
-    private View splitPage() {
-        LinearLayout all = box(true);
-        all.setPadding(px(12), px(8), px(12), px(12));
-        boolean stacked = upright(); // Side by side, two apps would be too narrow there.
-        LinearLayout both = box(stacked);
-        int share = prefs.getInt("splitShare", 60);
-        for (int n = 0; n < 2; n++) {
-            App a = splitApp(n);
-            LinearLayout well = box(true);
-            well.setGravity(Gravity.CENTER);
-            press(well, look.soft, 20, v -> { mapFails = mapShown = false; build(); });
-            ImageView pic = new ImageView(this);
-            pic.setImageDrawable(a.icon);
-            well.addView(pic, size(96, 96, 0));
-            gap(well, 18);
-            TextView name = text(a.label, 26, look.ink, true);
-            name.setGravity(Gravity.CENTER);
-            well.addView(name, size(-1, -2, 0));
-            gap(well, 8);
-            TextView hint = text(Lang.t("แตะเพื่อเปิด\nถ้าไม่ขึ้น ปิดแอปนี้จากหน้าแอปล่าสุดก่อน", "Tap to open\nIf it stays empty, close this app in recent apps first"), 19, look.dim, false);
-            hint.setGravity(Gravity.CENTER);
-            hint.setSingleLine(false);
-            well.addView(hint, size(-1, -2, 0));
-            wells[n] = well;
-            int part = n == 0 ? share : 100 - share;
-            both.addView(well, stacked ? size(-1, 0, part) : size(0, -1, part));
-            if (n == 0) gap(both, 12);
-        }
-        if (!mainLeft()) mirror(both);
-        all.addView(both, size(-1, 0, 1));
-        gap(all, 12);
-        all.addView(splitBar(share), size(-1, 80, 0));
-        return all;
-    }
-
-    /**
-     * Sizes the two apps. It is in the bar and not between them, because Android keeps the touches around a window for itself.
-     * The windows step aside meanwhile, as resizing two live apps along would stutter.
-     */
-    private View sizer(int share, TextView label) {
-        int[] part = {share};
-        SeekBar s = slider(100 - 2 * MIN_SHARE, (mainLeft() ? share : 100 - share) - MIN_SHARE, v -> {
-            int main = mainLeft() ? v + MIN_SHARE : 100 - MIN_SHARE - v;
-            for (int nice : new int[]{40, 50, 60}) if (Math.abs(main - nice) == 1) main = nice; // Easy to hit while seated.
-            if (main == part[0]) return;
-            part[0] = main;
-            label.setText(ratio(main));
-            for (int n = 0; n < 2; n++) {
-                int own = n == 0 ? main : 100 - main;
-                ((LinearLayout.LayoutParams) wells[n].getLayoutParams()).weight = own;
-                ((TextView) ((LinearLayout) wells[n]).getChildAt(4)).setText(own + "%");
-            }
-            wells[0].requestLayout();
-        });
-        s.setOnTouchListener((v, e) -> {
-            int what = e.getActionMasked();
-            if (what == android.view.MotionEvent.ACTION_DOWN) {
-                dragging = true;
-                handler.removeCallbacks(dockMap);
-                coverMap();
-            } else if (what == android.view.MotionEvent.ACTION_UP || what == android.view.MotionEvent.ACTION_CANCEL) {
-                handler.post(() -> { dragging = false; set("splitShare", part[0]); }); // After the slider has handled it.
-            }
-            return false;
-        });
-        s.setContentDescription(Lang.t("ขนาดของสองแอป", "Size of the two apps"));
-        return s;
-    }
-
-    /** As seen on screen, from left to right. */
-    private String ratio(int main) { return mainLeft() ? main + ":" + (100 - main) : 100 - main + ":" + main; }
-
-    private View splitBar(int share) {
-        LinearLayout bar = box(false);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(px(10), 0, px(10), 0);
-        backdrop.applyGlass(bar, 30, 0);
-        LinearLayout home = box(false);
-        home.setGravity(Gravity.CENTER);
-        press(home, look.soft, 30, v -> go(HOME));
-        home.addView(icon(R.drawable.ic_home, look.ink), size(30, 30, 0));
-        gap(home, 10);
-        home.addView(text(Lang.t("หน้าหลัก", "Home"), 21, look.ink, true));
-        bar.addView(home, size(170, 60, 0));
-        splitSpeed = text("", 30, look.ink, true);
-        splitSpeed.setGravity(Gravity.CENTER);
-        bar.addView(splitSpeed, size(160, -2, 0));
-
-        LinearLayout saved = box(false);
-        saved.setGravity(Gravity.CENTER);
-        List<String> list = pairs();
-        String now = pair(splitApp(0), splitApp(1));
-        for (String p : list) {
-            String[] s = p.split("\\|");
-            App a = find(s[0]), b = find(s[1]);
-            LinearLayout chip = box(false);
-            chip.setGravity(Gravity.CENTER);
-            press(chip, p.equals(now) ? look.accent : look.soft, 30, v -> {
-                prefs.edit().putString("splitA", s[0]).putString("splitB", s[1]).putInt("splitShare", Integer.parseInt(s[2])).apply();
-                mapFails = false;
-                coverMap(); // Hides the windows of the pair before it.
-                build();
-            });
-            chip.setOnLongClickListener(v -> { list.remove(p); set("splitPairs", TextUtils.join("\n", list)); say(Lang.t("ลบคู่นี้แล้ว", "Pair removed")); return true; });
-            chip.setSelected(p.equals(now));
-            chip.setContentDescription(a.label + " + " + b.label);
-            for (App x : new App[]{a, b}) {
-                ImageView pic = new ImageView(this);
-                pic.setImageDrawable(x.icon.getConstantState() == null ? x.icon : x.icon.getConstantState().newDrawable(getResources()));
-                LinearLayout.LayoutParams lp = size(34, 34, 0);
-                lp.setMargins(px(3), 0, px(3), 0);
-                chip.addView(pic, lp);
-            }
-            saved.addView(chip, size(100, 60, 0));
-            gap(saved, 8);
-        }
-        if (list.size() < 3 && !list.contains(now)) saved.addView(pill(Lang.t("จำคู่นี้", "Save pair"), look.soft, look.ink, v -> {
-            list.add(now);
-            set("splitPairs", TextUtils.join("\n", list));
-            say(Lang.t("จำแล้ว กดค้างที่คู่นี้เพื่อลบ", "Saved. Hold the pair to remove it"));
-        }), size(-2, 60, 0));
-        bar.addView(saved, size(0, -1, 1));
-
-        TextView label = text(ratio(share), 21, look.ink, true);
-        label.setGravity(Gravity.CENTER);
-        bar.addView(label, size(90, -2, 0));
-        bar.addView(sizer(share, label), size(230, 60, 0));
-        gap(bar, 18);
-        bar.addView(round(R.drawable.ic_swap, Lang.t("สลับฝั่ง", "Swap sides"), 60, 30, look.soft, look.ink, v -> set("splitSwap", !prefs.getBoolean("splitSwap", false))), size(60, 60, 0));
-        gap(bar, 10);
-        bar.addView(round(R.drawable.ic_apps, Lang.t("เลือกแอป", "Choose apps"), 60, 30, look.soft, look.ink, v -> pickFor(0)), size(60, 60, 0));
-        if (!left()) return bar;
-        mirror(bar);
-        return bar;
-    }
-
-    private void splitPicker(LinearLayout sheet) {
-        LinearLayout h = header(sheet, Lang.t("เลือกสองแอปที่จะเปิดคู่กัน", "Choose two apps to show together"));
-        if (splitApp(0) != null && splitApp(1) != null) {
-            TextView open = pill(Lang.t("เปิดแบ่งจอ", "Open"), look.accent, look.onAccent, v -> pickFor(-1));
-            LinearLayout.LayoutParams lp = size(-2, 68, 0);
-            lp.rightMargin = px(12);
-            h.addView(open, 1, lp);
-        }
-        LinearLayout both = box(false);
-        for (int n = 0; n < 2; n++) {
-            final int at = n;
-            boolean on = n == picking;
-            App a = splitApp(n);
-            LinearLayout one = box(false);
-            one.setGravity(Gravity.CENTER_VERTICAL);
-            one.setPadding(px(22), 0, px(22), 0);
-            press(one, on ? look.accent : look.soft, 26, v -> pickFor(at));
-            one.setSelected(on);
-            if (a != null) {
-                ImageView pic = new ImageView(this);
-                pic.setImageDrawable(a.icon);
-                one.addView(pic, size(52, 52, 0));
-                gap(one, 16);
-            }
-            one.addView(text((at == 0 ? Lang.t("แอปหลัก: ", "Main app: ") : Lang.t("แอปรอง: ", "Second app: ")) + (a == null ? Lang.t("ยังไม่ได้เลือก", "not chosen") : a.label), 22, on ? look.onAccent : look.ink, true), size(0, -2, 1));
-            both.addView(one, size(0, -1, 1));
-            if (n == 0) gap(both, 12);
-        }
-        sheet.addView(both, size(-1, 84, 0));
-        gap(sheet, 14);
-        App now = splitApp(picking);
-        sheet.addView(appGrid(6, first(picking == 0 ? R.drawable.ic_map : R.drawable.ic_music), null, this::pickSplit, now == null ? null : now.component.flattenToString()), size(-1, 0, 1));
-    }
-
-    private void pickSplit(String id) {
-        App old = splitApp(picking), other = splitApp(1 - picking), a = find(id);
-        SharedPreferences.Editor e = prefs.edit().putString(picking == 0 ? "splitA" : "splitB", id);
-        // One app cannot fill both places, so choosing the other one again swaps them.
-        boolean same = other != null && a != null && other.component.getPackageName().equals(a.component.getPackageName());
-        if (same) e.putString(picking == 0 ? "splitB" : "splitA", old == null || old == other ? "" : old.component.flattenToString());
-        else if (other != null) e.putString(picking == 0 ? "splitB" : "splitA", other.component.flattenToString());
-        e.apply();
-        mapFails = false;
-        pickFor(1 - picking);
-    }
-
-    /** No films next to the driver: pauses a video app of the pair while the car moves. */
-    private void stopVideo() {
-        if (!listening || picking >= 0) return;
-        try {
-            for (MediaController c : sessions.getActiveSessions(new ComponentName(this, MediaAccessService.class))) {
-                String from = c.getPackageName();
-                for (int n = 0; n < 2; n++) {
-                    App a = splitApp(n);
-                    if (a == null || !a.component.getPackageName().equals(from) || !playing(c) || !isVideo(a)) continue;
-                    c.getTransportControls().pause();
-                    if (!videoTold) say(Lang.t("พักวิดีโอไว้ระหว่างขับ", "Video paused while driving"));
-                    videoTold = true;
-                }
-            }
-        } catch (SecurityException e) { Log.w("CarOps", "video", e); }
-    }
-
-    private static boolean isVideo(App a) {
-        String s = (a.label + " " + a.component.getPackageName()).toLowerCase(Locale.ROOT);
-        if (s.contains("music")) return false; // YouTube Music.
-        for (String w : new String[]{"youtube", "video", "วิดีโอ", "netflix", "vlc", "tiktok", "disney", "twitch", "viu", "iqiyi", "trueid"}) if (s.contains(w)) return true;
-        return false;
     }
 
     private interface AppAction { void run(App a); }
@@ -2608,18 +2218,18 @@ public class MainActivity extends Activity {
     private void windowSteps(LinearLayout list) {
         boolean windows = windowsOn(), maker = windows || Settings.Global.getInt(getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1;
         if (!windows) prefs.edit().putInt("windowsOffIn", boot()).apply(); // Until the restart in step 3 Android puts windows in the wrong place.
-        if (guide == null) words(list, Lang.t("ใช้แสดงแผนที่ในการ์ดและแบ่งจอ ทำครั้งเดียว", "For the map in its card and for split screen. You do this once"));
+        if (guide == null) words(list, Lang.t("ใช้แสดงแอปแผนที่จริงแบบหน้าต่างในการ์ด ทำครั้งเดียว", "For showing the native map app inside its card. You do this once"));
         step(list, 1, maker, Lang.t("เปิดตัวเลือกสำหรับนักพัฒนา", "Turn on Developer options"), Lang.t("เลื่อนลงไปแตะ \"หมายเลขบิลด์\" ติดกัน 7 ครั้ง ถ้าเครื่องถามรหัส ให้ถามร้านที่ติดตั้ง", "Scroll down and tap \"Build number\" 7 times. If the unit asks for a password, ask the shop that installed it"), new Intent(Settings.ACTION_DEVICE_INFO_SETTINGS));
         step(list, 2, windows, Lang.t("เปิดหน้าต่างรูปแบบอิสระ", "Turn on freeform windows"), Lang.t("เปิดสวิตช์ \"เปิดใช้หน้าต่างรูปแบบอิสระ\" ใกล้ล่างสุดของหน้า", "Turn on \"Enable freeform windows\", near the bottom of the page"), maker ? new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) : null);
-        stepAction(list, 3, false, Lang.t("ลองแบ่งจอเลย (ไม่ต้องรีสตาร์ท)", "Try split screen now (no restart)"),
-                Lang.t("ไม่ต้องรอรีสตาร์ทจอ กดลองเปิดแบ่งจอได้เลย (หรือใช้แผนที่แบบ \"ในกรอบ\" บนหน้าหลักซึ่งใช้งานได้กับจอทุกรุ่น)", "No unit restart needed. Tap to try split screen right away (Embedded map on Home works on every unit)"),
-                Lang.t("ลองแบ่งจอเลย", "Try split screen"), () -> {
+        stepAction(list, 3, false, Lang.t("ลองใช้เลย (ไม่ต้องรีสตาร์ท)", "Try now (no restart)"),
+                Lang.t("ไม่ต้องรอรีสตาร์ทจอ กดลองใช้งานได้เลย หรือใช้แผนที่แบบ \"ในกรอบ\" บนหน้าหลักซึ่งใช้งานได้กับจอทุกรุ่น", "No unit restart needed. Tap to try right away, or use Embedded map mode which works on every unit"),
+                Lang.t("ลองใช้เลย", "Try now"), () -> {
                     prefs.edit().remove("windowsOffIn").remove("mapGone").remove("mapStays").putBoolean("forceSplit", true).apply();
                     mapFails = false;
                     mapReturns = 0;
-                    openSplit();
+                    go(HOME);
                 });
-        words(list, Lang.t("ถ้าทำไม่ได้ CarOps ยังใช้ได้ แผนที่ในกรอบและ YouTube ยังใช้งานได้ตามปกติ", "If this does not work, Embedded map and YouTube still work inside their frames"));
+        words(list, Lang.t("ถ้าทำไม่ได้ แผนที่สดแบบในกรอบยังใช้งานได้ตามปกติ", "If this does not work, Embedded map mode still works inside its frame"));
     }
 
     // ---- The car's CAN bus ----
@@ -3020,7 +2630,6 @@ public class MainActivity extends Activity {
                 c.addView(scroll(looks), size(-1, 0, 1));
                 c = looks;
                 row(c, Lang.t("พวงมาลัยอยู่ฝั่ง", "Steering wheel"), Lang.t("ปุ่มที่ใช้บ่อยจะอยู่ใกล้คนขับ", "Keeps the main buttons near the driver"), segments("side", "right", false, "left", Lang.t("ซ้าย", "Left"), "right", Lang.t("ขวา", "Right")), -2, 66);
-                row(c, Lang.t("การ์ดฝั่งซ้าย", "Left card"), Lang.t("แสดงจอ YouTube ในกรอบ หรือปุ่มควบคุมเพลง", "Show embedded YouTube or music controls"), segments("leftMode", "youtube", false, "youtube", "YouTube", "music", Lang.t("ควบคุมเพลง", "Music")), -2, 66);
                 row(c, Lang.t("ขนาดเมนู", "Menu size"), Lang.t("แถบแอปบนหน้าหลัก และหน้าแอปทั้งหมด", "The app bar on the home screen, and All apps"), segments("menuSize", "normal", false, "small", Lang.t("เล็ก", "Small"), "normal", Lang.t("ปกติ", "Normal"), "big", Lang.t("ใหญ่", "Large")), -2, 66);
                 int dockTotal = dockSlots() + 2;
                 row(c, Lang.t("จำนวนปุ่มแถบด้านล่าง", "Bottom bar buttons"), Lang.t("ปรับเพิ่มหรือลดได้ตั้งแต่ 4 ถึง 8 ปุ่ม (รวมแอปและทางลัด)", "Adjust from 4 to 8 buttons (includes Apps and Shortcuts)"),
@@ -3189,7 +2798,7 @@ public class MainActivity extends Activity {
             App a = mapApp();
             grid = appGrid(6, first(R.drawable.ic_map), null, id -> set("nav", id.substring(0, id.indexOf('/'))), a == null ? null : a.component.flattenToString());
         } else if (slot == MUSIC_SLOT) grid = appGrid(6, first(R.drawable.ic_music), null, id -> set("music", id), musicId(), AUTO);
-        else grid = appGrid(6, apps, null, this::assign, ids[slot], OWN_SETTINGS, CAR_SETTINGS, SPLIT_APPS);
+        else grid = appGrid(6, apps, null, this::assign, ids[slot], OWN_SETTINGS, CAR_SETTINGS);
         c.addView(grid, size(-1, 0, 1));
     }
 
@@ -3207,7 +2816,7 @@ public class MainActivity extends Activity {
         String[] ids = dockIds(), choices = new String[SLOTS + 3];
         for (int i = 0; i < SLOTS; i++) {
             App old = find(ids[i]);
-            String now = old != null ? old.label : OWN_SETTINGS.equals(ids[i]) ? Lang.t("ตั้งค่า", "Settings") : CAR_SETTINGS.equals(ids[i]) ? Lang.t("ตั้งค่ารถ", "Car settings") : SPLIT_APPS.equals(ids[i]) ? Lang.t("แบ่งจอ", "Split screen") : Lang.t("ว่าง", "empty");
+            String now = old != null ? old.label : OWN_SETTINGS.equals(ids[i]) ? Lang.t("ตั้งค่า", "Settings") : CAR_SETTINGS.equals(ids[i]) ? Lang.t("ตั้งค่ารถ", "Car settings") : Lang.t("ว่าง", "empty");
             choices[i] = Lang.t("แถบแอป ช่อง ", "App bar, slot ") + (i + 1) + Lang.t("  (ตอนนี้: ", "  (now: ") + now + ")";
         }
         choices[MAP_SLOT] = Lang.t("ใช้ในการ์ดแผนที่", "Use in the map card");
@@ -3854,7 +3463,6 @@ public class MainActivity extends Activity {
     private View slotView(String id, int iconSize, int textSize, int color) {
         if (CAR_SETTINGS.equals(id)) return cell(symbol(R.drawable.ic_car, color), true, Lang.t("ตั้งค่ารถ", "Car settings"), iconSize, textSize, color);
         if (OWN_SETTINGS.equals(id)) return cell(symbol(R.drawable.ic_settings, color), true, Lang.t("ตั้งค่า", "Settings"), iconSize, textSize, color);
-        if (SPLIT_APPS.equals(id)) return cell(symbol(R.drawable.ic_split, color), true, Lang.t("แบ่งจอ", "Split screen"), iconSize, textSize, color);
         App a = find(id);
         if (a == null) return cell(symbol(R.drawable.ic_plus, color), true, Lang.t("เลือกแอป", "Choose app"), iconSize, textSize, color);
         return a.line != 0 ? cell(symbol(a.line, color), true, a.label, iconSize, textSize, color) : cell(a.icon, false, a.label, iconSize, textSize, color);
@@ -3864,7 +3472,6 @@ public class MainActivity extends Activity {
         App a = find(id);
         if (OWN_SETTINGS.equals(id)) go(SETTINGS);
         else if (CAR_SETTINGS.equals(id)) openCarSettings();
-        else if (SPLIT_APPS.equals(id)) openSplit();
         else if (a != null) launch(a.component);
         else { slot = n; section = "apps"; go(SETTINGS); }
     }
@@ -4095,7 +3702,6 @@ public class MainActivity extends Activity {
             if (!top) return;
             leftAt = 0;
         }
-        if (page == SPLIT) { dockSplit(); return; }
         if (!started || asking || quick && panelOverMap() || page != HOME || mapWell == null || mapWell.getWidth() == 0 || !canDock()) return;
         Rect at = onScreen(mapWell);
         if (mapShown && at.equals(mapAt)) return;
@@ -4106,27 +3712,6 @@ public class MainActivity extends Activity {
         mapShown = true;
         long docked = mapDockedAt = SystemClock.uptimeMillis();
         handler.postDelayed(() -> { if (mapShown && !top && mapDockedAt == docked) { mapReturns = hunts = 0; prefs.edit().putBoolean("mapStays", true).apply(); } }, 5000);
-    }
-
-    private void dockSplit() {
-        if (!started || asking || dragging || mapFails || wells[0] == null || wells[0].getWidth() == 0) return;
-        Rect a = onScreen(wells[0]), b = onScreen(wells[1]);
-        String one = splitApp(0).component.getPackageName(), two = splitApp(1).component.getPackageName();
-        if (mapShown && a.equals(wellsAt[0]) && b.equals(wellsAt[1]) && (one + two).equals(splitShown)) return;
-        Intent i = getPackageManager().getLaunchIntentForPackage(one), j = getPackageManager().getLaunchIntentForPackage(two);
-        if (i == null || j == null) return;
-        wellsAt[0].set(a);
-        wellsAt[1].set(b);
-        splitShown = one + two;
-        mapShown = true;
-        mapDockedAt = SystemClock.uptimeMillis();
-        java.util.Set<String> halves = windowed();
-        if (halves.add(one) | halves.add(two)) prefs.edit().putStringSet("windowed", halves).apply();
-        place(two, j, b, () -> {
-            if (page != SPLIT || picking >= 0 || dragging || !mapShown) return;
-            mapDockedAt = SystemClock.uptimeMillis();
-            place(one, i, a, null);
-        });
     }
 
     /** One step at a time: Android does not run a probe that already has another app above it. */
@@ -4213,7 +3798,7 @@ public class MainActivity extends Activity {
     private int mapTask() { return prefs.getInt("task:" + mapPackage(), 0); }
 
     private void shrinkMap(int task, Rect at, int on, int mine) {
-        if (mine != placing || page != on || on != HOME && on != SPLIT || on == SPLIT && (picking >= 0 || dragging || !at.equals(wellsAt[0]) && !at.equals(wellsAt[1]))) return;
+        if (mine != placing || page != on || on != HOME) return;
         moveTask(task, at);
     }
 
@@ -4232,7 +3817,7 @@ public class MainActivity extends Activity {
         mapShown = mapOut = false;
         mapDockedAt = 0;
         comeToFront();
-        handler.postDelayed(() -> { if (started && !top && leftAt == 0 && page != HOME && page != SPLIT) comeToFront(); }, 700); // The map came up all the same.
+        handler.postDelayed(() -> { if (started && !top && leftAt == 0 && page != HOME) comeToFront(); }, 700); // The map came up all the same.
     }
 
     private void comeToFront() {
@@ -4356,10 +3941,6 @@ public class MainActivity extends Activity {
             }
         }
         int v = drive.speed;
-        if (splitSpeed != null) {
-            splitSpeed.setText((v < 0 ? "--" : String.valueOf(v)) + Lang.t(" กม./ชม.", " km/h"));
-            splitSpeed.setTextColor(prefs.getBoolean("alert", true) && v > prefs.getInt("limit", 90) ? 0xFFE5484D : look.ink);
-        }
         if (gauge == null) return;
         gauge.setSpeed(v, prefs.getBoolean("alert", true) && v > prefs.getInt("limit", 90));
         backdrop.setSpeed(prefs.getBoolean("glow", true) ? Math.min(1, Math.max(0, v) / (float) GaugeView.MAX) : 0);
